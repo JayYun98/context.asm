@@ -1,0 +1,62 @@
+# Optional llm.asm Qwen4 overlay
+
+From the context.asm root, prepare a disposable copy on the host. The installer reads Git objects from the sibling checkout or the path passed as its first argument. It pins `db1c05124aa4dfb250560f8518cd8adb46e703fe`. Move `llm-asm/build/upstream` aside to regenerate it after changing the patch.
+
+```sh
+sh llm-asm/install.sh
+```
+
+Build the core first. Run the following commands on Linux x86-64 with GNU make, NASM, binutils and Python 3 for tests. The binaries link statically without libc.
+
+```sh
+make build/context.o
+make -C llm-asm test all
+llm-asm/build/ram/qwen35 -m "$MODEL" --ple-gguf "$PLE" --gpu 0 \
+    --serve-abi --no-mtp --context-cache --prefill-chunk 64
+```
+
+Use the native ABI v1 pipes with temperature zero. Omit `--context-cache` for a cold baseline. The adapter targets the pinned Linux SM86 engine, Qwen4 with dim 2048 and HC width 8192, 1 to 64 validated trunk layers, and FP16 or FP32 KV. Other models, MTP, sampling, incompatible geometry and allocation failures use cold prefill. Chat, other backends and bare metal do not use the adapter.
+
+## Checkpoints
+
+Each eligible BEGIN looks up the longest complete token prefix strictly shorter than the prompt. The engine keeps its original chunk boundaries. It saves at most one new checkpoint at the last full chunk before the end, capped to fit the record. A prompt exactly one chunk long seeds later extensions. Shorter prompts bypass the cache. The upstream default chunk size is 512. READY reports the restored token count. Forward always runs on a nonempty suffix to regenerate the final hidden state, logits and per-step scratch.
+
+Two 128 MiB record slots share one core scratch record. One additional CPU-visible NVRM system allocation holds at most 128 MiB for synchronous DMA. A record includes the 80-byte core header, u32 IDs and a payload. The payload starts with position, two PLE predecessor IDs and a runtime profile. Then come each layer's used K and V rows or complete convolution and SSM buffers, followed by all nine PLE history rows. The engine waits for forward completion. Each copy waits for its semaphore. A failed save leaves the live forward state intact. The driver primitive has no recoverable DMA error or timeout result.
+
+## Optional disk build
+
+Generate a dedicated 32-byte binary namespace for one immutable model, tokenizer, PLE shard, engine revision, adapter format and run configuration. For example, on Linux with the model and PLE paths set:
+
+```sh
+set -e
+sha256sum "$MODEL" "$PLE" llm-asm/context_q4.inc llm-asm/overlay.patch > llm-asm/build/identity
+printf '%s\n' 'db1c051 sm86 chunk=64 fp16 imma max_seq=4096 no-mtp' >> llm-asm/build/identity
+openssl dgst -sha256 -binary llm-asm/build/identity > llm-asm/context.domain
+make -C llm-asm Q4_DISK=1 test all
+mkdir -p "$CACHE_DIR"
+llm-asm/build/disk/qwen35 -m "$MODEL" --ple-gguf "$PLE" --gpu 0 \
+    --serve-abi --no-mtp --context-cache --prefill-chunk 64 3<"$CACHE_DIR"
+```
+
+Use one writer per dedicated, trusted directory. The disk build binds eight slots only if inherited FD 3 is a directory. Otherwise it uses DRAM alone. Rebuild with a new namespace when inputs change. The engine cannot detect replacement weights behind the same namespace. It also checks chunk size, KV precision, IMMA mode and PLE presence at restore time.
+
+## Verification limits
+
+`test` runs the patched ABI loop and real core with a byte tokenizer, simulated forward and memory copies. It poisons device state between requests and checks restored bytes, unused KV tails, READY counts and response frames. The disk variant also starts new processes against the same directory.
+
+On an SM86 GPU, compare cold and enabled runs with identical flags and tokenized prompts A, B, A, then a divergent suffix. Use prompts longer than one chunk. Compare generated token IDs and the live KV, recurrence and PLE bytes at the same positions. Check READY counts, including zero for misses and sampled requests. Repeat across process restarts for disk. The mock cannot establish GPU ordering, allocation support, numerical parity or performance.
+
+## Scheduler and full-pipeline checks
+
+`make integration` from the root builds two adapters. The Qwen4 overlay uses whole hybrid checkpoints. Separately, [scheduler.asm](scheduler.asm) wraps the upstream paged scheduler for fixed-stride, per-token KV records. Give these paths different domains. They have incompatible payloads.
+
+`ctx_plan` takes the five `sb_plan` arguments plus a binding array with one {cache pointer, u32 prompt pointer, u64 prompt length} per slot. Keep prompt buffers and bindings immutable until completion or cancellation. It requests readahead for leading prefill rows. Run independent decode work before calling `ctx_complete(arena, row, bindings, scratch, capacity)`. A complete, stride-compatible first row enters `sb_complete`. Return 1 means the row was accepted, 0 means execute normally, and a negative value is a scheduler error. The test checks both cancellation and an insufficient scratch buffer.
+
+The integration test transfers a simulated hybrid checkpoint across two TCP peer processes, prefetches the destination file, and starts a new ABI process there. It compares every TOKEN frame against cold execution. The normal GPU parity check is separate:
+
+```sh
+python3 tests/gpu_parity.py llm-asm/build/ram/qwen35 "$MODEL" "$PLE"
+python3 tests/gpu_parity.py llm-asm/build/disk/qwen35 "$MODEL" "$PLE" --disk
+```
+
+For the disk command, generate the namespace with the runner's 512-token chunk, FP16 KV and 4096-token maximum. The runner uses a fresh directory, a single GPU and greedy generation. It checks token pieces and READY counts, not internal GPU bytes or timing.

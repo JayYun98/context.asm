@@ -1,0 +1,268 @@
+bits 64
+default rel
+section .note.GNU-stack noalloc noexec nowrite progbits
+section .text
+
+; One owner. All public routines use the SysV AMD64 ABI.
+struc Cache
+    .size:      resq 1
+    .slots:     resq 1
+    .limit:     resq 1
+    .stride:    resq 1
+    .clock:     resq 1
+    .scratch:   resq 1
+    .domain:    resb 32
+    .dir:       resq 1
+    .files:     resq 1
+    .status:    resq 1
+    .tier:      resq 1
+    .temp:      resb 48
+    .path:      resb 32
+endstruc
+
+struc Record
+    .magic:     resq 1
+    .size:      resq 1
+    .count:     resq 1
+    .bytes:     resq 1
+    .domain:    resb 32
+    .digest:    resq 1
+    .reserved:  resq 1
+endstruc
+%define MAGIC 'CTXASM01'
+%define MAX_IDS 1048576
+%define FIRST Cache_size+8
+
+%macro enter_fn 0
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+%endmacro
+%macro leave_fn 0
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+%endmacro
+
+global cc_create, cc_destroy, cc_put, cc_match, cc_export, cc_import
+global cc_status, cc_tier
+cc_create:
+    lea rax,[rdi-1]
+    cmp rax,1023
+    ja .fail
+    cmp rsi,Record_size+5
+    jb .fail
+    cmp rsi,0x7ffff000
+    ja .fail
+    test rdx,rdx
+    jz .fail
+    enter_fn
+    mov r12,rdi
+    mov r13,rsi
+    mov r14,rdx
+    lea r15,[rsi+15]
+    and r15,-8
+    lea rsi,[rdi+1]
+    imul rsi,r15
+    add rsi,FIRST+48+MAX_IDS*4
+    xor edi,edi
+    mov edx,3
+    mov r10d,0x22
+    mov r8,-1
+    xor r9d,r9d
+    mov eax,9
+    syscall
+    test rax,rax
+    js .error
+    mov [rax+Cache.size],rsi
+    mov [rax+Cache.slots],r12
+    mov [rax+Cache.limit],r13
+    mov [rax+Cache.stride],r15
+    mov qword [rax+Cache.dir],-1
+    imul r15,r12
+    lea rdx,[rax+r15+FIRST]
+    mov [rax+Cache.scratch],rdx
+    lea rdi,[rax+Cache.domain]
+    mov rsi,r14
+    mov ecx,4
+    rep movsq
+    jmp .done
+.error:
+    xor eax,eax
+.done:
+    leave_fn
+.fail:
+    xor eax,eax
+    ret
+
+cc_destroy:
+    mov rsi,[rdi+Cache.size]
+    mov eax,11
+    syscall
+    ret
+
+cc_status:
+    mov rax,[rdi+Cache.status]
+    ret
+cc_tier:
+    mov rax,[rdi+Cache.tier]
+    ret
+
+; Find a complete checkpoint only. Partial matches cannot restore recurrence.
+find_ram:
+    mov r8,rsi
+    lea r9,[rdi+FIRST]
+    mov r10,rdi
+    xor r11d,r11d
+    xor eax,eax
+.scan:
+    mov rcx,[r9+Record.count]
+    cmp rcx,rdx
+    ja .next
+    cmp rcx,r11
+    jbe .next
+    lea rdi,[r9+Record_size]
+    mov rsi,r8
+    repe cmpsd
+    jne .next
+    mov rax,r9
+    mov r11,[r9+Record.count]
+.next:
+    add r9,[r10+Cache.stride]
+    cmp r9,[r10+Cache.scratch]
+    jb .scan
+    ret
+
+; Copy an already validated, external or scratch record into the pool.
+install:
+    enter_fn
+    mov r12,rdi
+    mov r13,rsi
+    lea rsi,[r13+Record_size]
+    mov rdx,[r13+Record.count]
+    call find_ram
+    test rax,rax
+    jz .victim
+    mov rcx,[r13+Record.count]
+    cmp [rax+Record.count],rcx
+    je .copy
+.victim:
+    lea rax,[r12+FIRST]
+    mov rdi,rax
+.loop:
+    mov rcx,[rdi-8]
+    cmp rcx,[rax-8]
+    cmovb rax,rdi
+    add rdi,[r12+Cache.stride]
+    cmp rdi,[r12+Cache.scratch]
+    jb .loop
+.copy:
+    mov rdi,rax
+    mov rsi,r13
+    mov rcx,[rsi+Record.size]
+    rep movsb
+    inc qword [r12+Cache.clock]
+    mov rdx,[r12+Cache.clock]
+    mov [rax-8],rdx
+    leave_fn
+
+cc_put:
+    lea rax,[rdx-1]
+    cmp rax,MAX_IDS-1
+    ja .fail
+    test r8,r8
+    jz .fail
+    cmp r8,[rdi+Cache.limit]
+    ja .fail
+    lea rax,[r8+rdx*4+Record_size]
+    cmp rax,[rdi+Cache.limit]
+    ja .fail
+    enter_fn
+    mov r12,rdi
+    mov r13,[r12+Cache.scratch]
+    mov r9,MAGIC
+    mov [r13+Record.magic],r9
+    mov [r13+Record.size],rax
+    mov [r13+Record.count],rdx
+    mov [r13+Record.bytes],r8
+    mov qword [r13+Record.reserved],0
+    mov r10,rsi
+    mov r11,rcx
+    lea rdi,[r13+Record.domain]
+    lea rsi,[r12+Cache.domain]
+    mov ecx,4
+    rep movsq
+    lea rdi,[r13+Record_size]
+    mov rsi,r10
+    mov rcx,rdx
+    rep movsd
+    mov rsi,r11
+    mov rcx,r8
+    rep movsb
+    mov rdi,r13
+    call digest
+    mov [r13+Record.digest],rax
+    mov rdi,r12
+    mov rsi,r13
+    call install
+    mov qword [r12+Cache.status],0
+    cmp qword [r12+Cache.files],0
+    je .done
+    mov rdi,r12
+    mov rsi,r13
+    call persist
+    mov [r12+Cache.status],rax
+.done:
+    mov eax,1
+    leave_fn
+.fail:
+    xor eax,eax
+    ret
+
+cc_match:
+    xor r9d,r9d
+    jmp lookup
+cc_export:
+    mov r9d,1
+lookup:
+    mov qword [rdi+Cache.tier],0
+    enter_fn
+    mov r12,rdi
+    mov r13,rcx
+    mov r14,r8
+    mov r15,r9
+    call resolve
+    test rax,rax
+    jz .miss
+    mov rbx,rax
+    mov rdx,[rbx+Record.bytes]
+    mov rax,[rbx+Record.count]
+    lea rsi,[rbx+rax*4+Record_size]
+    test r15,r15
+    jz .copy
+    mov rdx,[rbx+Record.size]
+    mov rsi,rbx
+.copy:
+    cmp rdx,r14
+    ja .miss
+    mov rdi,r13
+    mov rcx,rdx
+    rep movsb
+    inc qword [r12+Cache.clock]
+    mov rcx,[r12+Cache.clock]
+    mov [rbx-8],rcx
+    leave_fn
+.miss:
+    mov qword [r12+Cache.tier],0
+    xor eax,eax
+    xor edx,edx
+    leave_fn
+
+%include "record.inc"
+%include "storage.inc"
+%include "peer.inc"

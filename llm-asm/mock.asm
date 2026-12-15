@@ -1,0 +1,219 @@
+; Real patched ABI loop and context core, byte tokenizer and in-memory GPU.
+bits 64
+%define QKV 16
+%define Q4_RECORD (512*1024)
+%define HIST (8192*9*4)
+%define MAX 32
+section .data
+is_qwen4: db 1
+mtp_disabled: db 1
+mtp_ready: db 0
+kv_half: db 1
+use_imma: db 1
+ple_table_base: dq 1
+dim: dq 2048
+hc_dim: dq 8192
+nlayer: dq 2
+kvwidth: dq 4
+kv_bytes: dq MAX*8
+max_seq: dq MAX
+prefill_limit: dq 4
+conv_bytes: dq 24
+ssm_bytes: dq 64
+state_ptrs: dq keys,values,conv,ssm
+s_ple_hist: dq hist
+tok_end: dd -1
+section .bss
+layers: resb 2*320
+text_ids: resd 256
+sample_history: resd MAX
+temperature: resd 1
+position: resq 1
+ple_prev: resd 2
+stage: resb Q4_RECORD
+device_state:
+keys: resb MAX*16
+values: resb MAX*16
+conv: resb 24
+ssm: resb 64
+hist: resb HIST
+device_end:
+section .text
+global _start
+_start:
+    mov qword [layers+320+QKV],1
+    mov byte [q4_enabled],1
+    cmp qword [rsp],1
+    je serve_abi_loop
+    mov rax,[rsp+16]
+    mov al,[rax]
+    cmp al,'d'
+    jne .mtp
+    mov byte [q4_enabled],0
+.mtp:
+    cmp al,'m'
+    jne .fp32
+    mov byte [mtp_ready],1
+.fp32:
+    cmp al,'f'
+    jne .other
+    mov byte [kv_half],0
+    mov qword [kv_bytes],MAX*16
+.other:
+    cmp al,'o'
+    jne .size
+    mov byte [is_qwen4],0
+.size:
+    cmp al,'c'
+    jne .limit
+    mov qword [prefill_limit],2
+.limit:
+    cmp al,'s'
+    jne serve_abi_loop
+    mov qword [ssm_bytes],Q4_RECORD
+    jmp serve_abi_loop
+
+gpu_alloc:
+    cmp rdi,Q4_RECORD
+    ja bad_shape
+    mov eax,stage
+    ret
+gpu_dma_copy:
+    mov rcx,rdx
+    rep movsb
+    ret
+
+encode_raw:
+    ; Poison the entire device between requests, including unused KV rows.
+    mov qword [position],-1
+    mov qword [ple_prev],-2
+    push rdi
+    mov edi,device_state
+    mov ecx,device_end-device_state
+    mov al,0xcc
+    rep stosb
+    pop rdi
+    mov rcx,rdx
+.next:
+    movzx eax,byte [rsi]
+    inc rsi
+    stosd
+    loop .next
+    ret
+clear_state:
+    mov qword [position],0
+    mov qword [ple_prev],-1
+    ret
+
+; Check every byte of a restored checkpoint before executing its suffix.
+; First ID tags conv, final ID tags SSM and their xor tags PLE.
+%macro REGION 3
+    mov edi,%1
+    mov ecx,%2
+    mov al,%3
+    test ebx,ebx
+    jnz %%write
+    repe scasb
+    jne bad_shape
+    jmp %%done
+%%write:
+    rep stosb
+%%done:
+%endmacro
+pattern:
+    mov r8,[position]
+    test r8,r8
+    jz .empty
+    mov r9d,[text_ids]
+    mov r10d,[text_ids+r8*4-4]
+    mov r11d,-1
+    cmp r8,1
+    je .prev
+    mov r11d,[text_ids+r8*4-8]
+.prev:
+    test ebx,ebx
+    jnz .write_prev
+    cmp [ple_prev],r11d
+    jne bad_shape
+    cmp [ple_prev+4],r10d
+    jne bad_shape
+    jmp .buffers
+.write_prev:
+    mov [ple_prev],r11d
+    mov [ple_prev+4],r10d
+.buffers:
+    REGION conv,24,r9b
+    REGION ssm,64,r10b
+    xor r9b,r10b
+    REGION hist,HIST,r9b
+    xor edx,edx
+    xor esi,esi
+.row:
+    mov r9d,[text_ids+rsi*4]
+    mov r10d,8
+    cmp byte [kv_half],1
+    je .width
+    mov r10d,16
+.width:
+    lea r11,[keys+rdx]
+    REGION r11d,r10d,r9b
+    not r9b
+    lea r11,[values+rdx]
+    REGION r11d,r10d,r9b
+    add rdx,r10
+    inc rsi
+    cmp rsi,r8
+    jb .row
+    cmp byte [keys+rdx],0xcc
+    jne bad_shape
+    cmp byte [values+rdx],0xcc
+    jne bad_shape
+    ret
+.empty:
+    cmp qword [ple_prev],-1
+    jne bad_shape
+    ret
+
+prefill_ids:
+    mov rax,[position]
+    lea rcx,[text_ids+rax*4]
+    cmp rsi,rcx
+    jne bad_shape
+    test rdx,rdx
+    jz bad_shape
+    add rax,rdx
+    cmp rax,[abi_prompt_toks]
+    ja bad_shape
+    push rax
+    xor ebx,ebx
+    call pattern
+    pop qword [position]
+    mov ebx,1
+    jmp pattern
+greedy_head:
+sample_logits:
+    mov rax,[position]
+    cmp rax,[abi_prompt_toks]
+    jne bad_shape
+    mov eax,[ple_prev+4]
+    ret
+decode_token_piece:
+    mov esi,ple_prev+4
+    mov edx,1
+    ret
+init_sampling:
+project_head:
+flush_graph:
+    ret
+decode_step_and_head:
+bad_shape:
+    mov edi,42
+    jmp exit
+success:
+    xor edi,edi
+exit:
+    mov eax,60
+    syscall
+
+%include "serve_abi.inc"
+%include "context_q4.inc"

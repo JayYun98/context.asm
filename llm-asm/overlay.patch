@@ -1,0 +1,39 @@
+--- a/main.asm
++++ b/main.asm
+@@ -145,0 +146 @@
++    db '  [--serve-abi --no-mtp --context-cache]',10
+@@ -160,0 +162 @@
++context_opt: db '--context-cache',0
+@@ -230,0 +233 @@
++    OPTION context_opt,.context
+@@ -357,0 +361,3 @@
++    jmp .options
++.context:
++    mov byte [q4_enabled],1
+@@ -495,0 +502 @@
++%include "context_q4.inc"
+--- a/serve_abi.inc
++++ b/serve_abi.inc
+@@ -24,0 +25 @@
++    call    q4_init
+@@ -100,3 +100,0 @@
+-    ; Reset DeltaNet + KV state cleanly (clobbers r12..r14, so read abi_pay_len from memory!)
+-    call    clear_state
+-
+@@ -128,3 +126 @@
+-    lea     rsi, [rel text_ids]
+-    mov     rdx, [rel abi_prompt_toks]
+-    call    prefill_ids
++    call    q4_prefill
+@@ -145 +141 @@
+-    ; Reply ABI_READY (prompt_tokens, cached_tokens = 0)
++    ; Reply ABI_READY (prompt_tokens, cached_tokens)
+@@ -148 +144,2 @@
+-    mov     dword [rel abi_ready_pay + 4], 0
++    mov     eax, [rel q4_cached]
++    mov     [rel abi_ready_pay + 4], eax
+--- a/Makefile
++++ b/Makefile
+@@ -38 +38 @@
+-$(BUILD)/qwen35: $(OBJS)
++$(BUILD)/qwen35: $(OBJS) $(CONTEXT_OBJ)

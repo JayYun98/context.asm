@@ -1,0 +1,318 @@
+; One resident, immutable graph per process. Hooked only into ABI_BEGIN.
+extern cc_create, cc_match, cc_put
+%ifndef Q4_RECORD
+%define Q4_RECORD (128 << 20)
+%endif
+%define Q4_HEADER 24                ; position, ple_prev[2], runtime profile
+%define Q4_SLOTS 2
+
+section .rodata
+%ifdef Q4_DISK
+extern cc_bind
+%ifdef Q4_FIXTURE
+q4_namespace: times 32 db 0xa5
+%else
+q4_namespace: incbin "context.domain"
+    times -(($-q4_namespace) != 32) db 0
+%endif
+%else
+q4_namespace: db 'llm.asm/db1c051/qwen4/v1'
+    times 32-($-q4_namespace) db 0
+%endif
+section .bss
+q4_enabled: resb 1
+alignb 8
+q4_cache: resq 1
+q4_host: resq 1
+q4_cached: resq 1
+q4_target: resq 1
+q4_capacity: resq 1
+q4_profile: resq 1
+q4_fixed: resq 1
+q4_stride: resq 1
+q4_end: resq 1
+q4_regions: resq (2*64+1)*3        ; GPU address, constant bytes, bytes/token
+
+section .text
+; Build the transfer plan from the same layer discriminator as graph_alloc.
+; The loader has validated tensor dimensions and max_seq before allocation.
+%macro Q4_REGION 3
+    mov rax,%1
+    test rax,rax
+    jz .off
+    mov [rdi],rax
+    mov rax,%2
+    mov [rdi+8],rax
+    add [q4_fixed],rax
+    mov rax,%3
+    mov [rdi+16],rax
+    add [q4_stride],rax
+    add rdi,24
+%endmacro
+q4_init:
+    cmp byte [q4_enabled],1
+    jne .off
+    cmp byte [is_qwen4],1
+    jne .off
+    cmp byte [mtp_disabled],1
+    jne .off
+    cmp byte [mtp_ready],0
+    jne .off
+    cmp qword [dim],2048
+    jne .off
+    cmp qword [hc_dim],8192
+    jne .off
+    mov rax,[nlayer]
+    dec rax
+    cmp rax,63
+    ja .off
+    cmp byte [kv_half],1
+    ja .off
+    mov rax,[prefill_limit]
+    shl rax,8
+    mov al,[kv_half]
+    shl rax,8
+    mov al,[use_imma]
+    shl rax,8
+    cmp qword [ple_table_base],0
+    setne al
+    mov [q4_profile],rax
+    mov r8,[kvwidth]
+    shl r8,2
+    mov cl,[kv_half]
+    shr r8,cl
+    mov rax,r8
+    imul rax,[max_seq]
+    cmp rax,[kv_bytes]
+    jne .off
+
+    mov qword [q4_fixed],Q4_HEADER
+    mov edi,q4_regions
+    mov esi,state_ptrs
+    mov ecx,layers
+    mov rdx,[nlayer]
+.layer:
+    cmp qword [rcx+QKV],0
+    je .attention
+    Q4_REGION [rsi], [conv_bytes], 0
+    Q4_REGION [rsi+8], [ssm_bytes], 0
+    jmp .next
+.attention:
+    Q4_REGION [rsi], 0, r8
+    Q4_REGION [rsi+8], 0, r8
+.next:
+    add rsi,16
+    add rcx,320
+    dec rdx
+    jnz .layer
+    Q4_REGION [s_ple_hist], 8192*9*4, 0
+    mov [q4_end],rdi
+
+    ; Limit checkpoints to whole chunks fitting header, u32 IDs and payload.
+    mov eax,Q4_RECORD-80
+    sub rax,[q4_fixed]
+    jbe .off
+    mov rcx,[q4_stride]
+    add rcx,4
+    xor edx,edx
+    div rcx
+    cmp rax,[max_seq]
+    cmova rax,[max_seq]
+    xor edx,edx
+    div qword [prefill_limit]
+    imul rax,[prefill_limit]
+    test rax,rax
+    jz .off
+    mov [q4_capacity],rax
+
+    ; The core owns ordinary DRAM. Only this reusable staging area is
+    ; CPU/GPU dual-mapped (NVRM SYSMEM | CPU | LOW_VA | CACHED).
+    push rbp
+    mov rbp,rsp
+    and rsp,-16
+    imul rax,[q4_stride]
+    add rax,[q4_fixed]
+    mov rdi,rax
+    mov esi,1|2|8|32
+    call gpu_alloc
+    test rax,rax
+    jz .done
+    mov [q4_host],rax
+    mov edi,Q4_SLOTS
+    mov esi,Q4_RECORD
+    mov edx,q4_namespace
+    call cc_create
+    mov [q4_cache],rax
+%ifdef Q4_DISK
+    test rax,rax
+    jz .done
+    ; Linux x86-64 fstat: only bind an open directory, never a model fd.
+    sub rsp,144
+    mov eax,5
+    mov edi,3
+    mov rsi,rsp
+    syscall
+    test rax,rax
+    jnz .done
+    mov eax,[rsp+24]
+    and eax,0xf000
+    cmp eax,0x4000
+    jne .done
+    mov rdi,[q4_cache]
+    mov esi,3
+    mov edx,8
+    call cc_bind
+%endif
+.done:
+    leave
+.off:
+    ret
+
+; EDI=0 snapshot, EDI=1 restore. RSI=checkpoint position. Both directions
+; share the validated plan. gpu_dma_copy waits for each copy semaphore.
+q4_transfer:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov ebx,edi
+    mov r12,rsi
+    mov r13d,q4_regions
+    mov r14,[q4_host]
+    add r14,Q4_HEADER
+    mfence
+.next:
+    mov r15,[r13+16]
+    imul r15,r12
+    add r15,[r13+8]
+    mov rdi,r14
+    mov rsi,[r13]
+    test ebx,ebx
+    jz .copy
+    xchg rsi,rdi
+.copy:
+    mov rdx,r15
+    call gpu_dma_copy
+    add r14,r15
+    add r13,24
+    cmp r13,[q4_end]
+    jb .next
+    mfence
+    mov rax,r14
+    sub rax,[q4_host]
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; ABI_BEGIN has already encoded the entire prompt and checked max_seq.
+; Entered from the engine's _start stack, align before calling SysV code.
+q4_prefill:
+    mov qword [q4_cached],0
+    cmp qword [q4_cache],0
+    je .cold
+    cmp dword [abi_use_sample],0
+    jne .cold
+    mov rax,[abi_prompt_toks]
+    cmp rax,[prefill_limit]
+    jb .cold
+    ; Leave at least one token for forward to regenerate head_in. Also
+    ; save a single full chunk for a later extension of that prompt.
+    je .target
+    dec rax
+    xor edx,edx
+    div qword [prefill_limit]
+    imul rax,[prefill_limit]
+    cmp rax,[q4_capacity]
+    cmova rax,[q4_capacity]
+.target:
+    mov [q4_target],rax
+    push rbp
+    mov rbp,rsp
+    and rsp,-16
+    mov rdi,[q4_cache]
+    mov esi,text_ids
+    mov rdx,[abi_prompt_toks]
+    dec rdx
+    mov rcx,[q4_host]
+    mov r8,[q4_capacity]
+    imul r8,[q4_stride]
+    add r8,[q4_fixed]
+    call cc_match
+    test rax,rax
+    jz .miss
+    cmp rax,[q4_target]
+    ja .miss
+    cmp rax,[abi_prompt_toks]
+    jae .miss
+    mov rsi,rax
+    imul rax,[q4_stride]
+    add rax,[q4_fixed]
+    cmp rax,rdx
+    jne .miss
+    mov rcx,[q4_host]
+    cmp rsi,[rcx]
+    jne .miss
+    mov rax,[q4_profile]
+    cmp rax,[rcx+16]
+    jne .miss
+    mov rax,rsi
+    xor edx,edx
+    div qword [prefill_limit]
+    test rdx,rdx
+    jnz .miss
+
+    mov edi,1
+    call q4_transfer
+    mov rcx,[q4_host]
+    mov rax,[rcx+8]
+    mov [ple_prev],rax
+    mov rax,[rcx]
+    mov [position],rax
+    mov [q4_cached],rax
+    cmp rax,[q4_target]
+    je .tail
+    jmp .extend
+.miss:
+    call clear_state
+.extend:
+    mov rax,[position]
+    lea rsi,[text_ids+rax*4]
+    mov rdx,[q4_target]
+    sub rdx,rax
+    call prefill_ids
+    mov rsi,[position]
+    cmp rsi,[q4_target]
+    jne bad_shape
+    mov rcx,[q4_host]
+    mov [rcx],rsi
+    mov rax,[ple_prev]
+    mov [rcx+8],rax
+    mov rax,[q4_profile]
+    mov [rcx+16],rax
+    xor edi,edi
+    call q4_transfer
+    mov r8,rax
+    mov rcx,[q4_host]
+    mov rdx,[position]
+    mov esi,text_ids
+    mov rdi,[q4_cache]
+    call cc_put                     ; a failed save still leaves a valid graph
+.tail:
+    leave
+    mov rax,[position]
+    mov rdx,[abi_prompt_toks]
+    sub rdx,rax
+    jz .done
+    lea rsi,[text_ids+rax*4]
+    jmp prefill_ids
+.done:
+    ret
+.cold:
+    call clear_state
+    mov esi,text_ids
+    mov rdx,[abi_prompt_toks]
+    jmp prefill_ids

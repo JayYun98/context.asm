@@ -1,0 +1,105 @@
+"""Compare ABI TOKEN frames across cold, switched and restarted Qwen4 sessions."""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import select
+import struct
+import subprocess
+import tempfile
+import time
+
+
+def exchange(child, kind, request, payload=b""):
+    child.stdin.write(struct.pack("<IIQ", kind, len(payload), request) + payload)
+    child.stdin.flush()
+    deadline = time.monotonic() + 180
+
+    def read(size):
+        value = bytearray()
+        while len(value) < size:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not select.select([child.stdout], [], [], remaining)[0]:
+                raise TimeoutError("ABI timeout")
+            piece = os.read(child.stdout.fileno(), size - len(value))
+            if not piece:
+                raise EOFError("engine exited during request")
+            value.extend(piece)
+        return bytes(value)
+
+    reply, size, rid = struct.unpack("<IIQ", read(16))
+    if rid != request or size > 4096:
+        raise ValueError((reply, size, rid))
+    return reply, read(size)
+
+
+def run(cmd, prompts, limit, directory=None):
+    if directory:
+        cmd = ["sh", "-c", 'dir=$1; shift; exec "$@" 3<"$dir"', "test", directory, *cmd]
+    child = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    results = []
+    try:
+        for i, prompt in enumerate(prompts, 1):
+            kind, ready = exchange(child, 0x1001, i, struct.pack("<If", limit, 0.) + prompt)
+            if kind != 0x1101:
+                raise ValueError(("BEGIN", kind))
+            count, cached = struct.unpack("<II", ready)
+            if not 0 <= cached < count:
+                raise ValueError((count, cached))
+            pieces = []
+            for _ in range(limit + 1):
+                kind, piece = exchange(child, 0x1002, i)
+                if kind == 0x1103 and not piece:
+                    break
+                if kind != 0x1102:
+                    raise ValueError(("NEXT", kind))
+                pieces.append(piece)
+            else:
+                raise ValueError("missing END")
+            if not pieces or not any(pieces):
+                raise ValueError("empty generation")
+            results.append((count, cached, pieces))
+        child.stdin.close()
+        if child.wait(timeout=10):
+            raise RuntimeError("engine failed")
+        return results
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+        child.stdin.close()
+        child.stdout.close()
+
+
+def compare(base, switched, restarted):
+    for idx, ((n, zero, expected), (m, hit, actual)) in enumerate(zip(base, switched)):
+        if n != m or zero or expected != actual or (hit > 0) != (idx == 2):
+            raise AssertionError(("A/B/A mismatch", idx, n, m, zero, hit))
+    if len(base) != 3 or len(switched) != 3 or base[0] != base[2]:
+        raise AssertionError("inconsistent cold A/B/A")
+    if restarted is not None and restarted != [switched[2]]:
+        raise AssertionError("restart did not reproduce A")
+    for n, hits, pieces in switched:
+        digest = hashlib.sha256(b"".join(struct.pack("<I", len(p)) + p for p in pieces))
+        print(f"prompt={n} cached={hits} pieces={len(pieces)} sha256={digest.hexdigest()}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("engine", type=Path)
+    parser.add_argument("model", type=Path)
+    parser.add_argument("ple", type=Path)
+    parser.add_argument("--disk", action="store_true", help="require a disk-enabled build")
+    args = parser.parse_args()
+    cmd = [args.engine.resolve(), "-m", args.model.resolve(), "--ple-gguf", args.ple.resolve(),
+           "--gpu", "0", "--no-mtp", "--kv-fp16", "--max-seq", "4096",
+           "--prefill-chunk", "512", "--serve-abi"]
+    a = b"List the colors in this text: " + b"red blue green yellow " * 270 + b"\nAnswer:"
+    b = b"Count the animals in this text: " + b"cat dog bird frog " * 270 + b"\nAnswer:"
+    base = run(cmd, [a, b, a], 64)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = tmp if args.disk else None
+        enabled = cmd + ["--context-cache"]
+        switched = run(enabled, [a, b, a], 64, path)
+        restart = run(enabled, [a], 64, path) if args.disk else None
+        compare(base, switched, restart)
