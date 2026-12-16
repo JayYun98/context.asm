@@ -1,0 +1,33 @@
+Tue Dec 15 11:51:09 UTC 2026
+name, memory.total [MiB], driver_version, power.limit [W], pci.bus_id
+NVIDIA GeForce RTX 4090, 24564 MiB, 610.57.04, 450.00 W, 00000000:A1:00.0
+nvcc: NVIDIA (R) Cuda compiler driver
+Copyright (c) 2005-2025 NVIDIA Corporation
+Built on Fri_Feb_21_20:23:50_PST_2025
+Cuda compilation tools, release 12.8, V12.8.93
+Build cuda_12.8.r12.8/compiler.35583870_0
+nvme0n1     259:0   INTEL SSDPEKNU010TZ
+nvme1n1     259:6   SAMSUNG MZQL27T6HBLA-00B7C
+nvme2n1     259:5   SAMSUNG MZWLJ7T6HALA-00007
+└─md0         9:0
+└─nvme0n1p3 259:3
+├─nvme0n1p1 259:1
+├─nvme0n1p2 259:2
+3072000 100000
+183557423104
+main.gguf 20516282464 bytes
+ple.gguf 11520258240 bytes
+ultra.strata 28078309376 bytes
+ple8.gguf 21760423792 bytes
+98e5a403325649bc7a4f545afd3e37c3a4fb74ed349d61bfb705c4980390238b  out/context-q4
+59e550e9a66b8964de3899e38de78b42eb9667d0f789ab57be18645f10dfd7d6  out/strata-reference
+094b133dc5ffcae66a41a55025293c018082afa27e46a301a0ac0f78b370180f  final.bin
+7dac2b501cd7b7890008e5c40c92dab34663955540e6351c2f27f12682dad0e9  finaltrace.bin
+fd5c36f3fb762a47bc11fe561f19e770cd0808e5029950207f73afc41738fa76  q4/pool.cpp
+171024efece69067e14d0ba192a5a8009bb558c1092df00c2be98b53fe68cb40  q4/runner.cpp
+b263806b57e6fcf2b1479eec001c66e1f8b3324b791c3c63d01c748fd4ade587  q4/experts.hpp
+4925015ce811fd929e9a35a237c23e4a9f1a4e0f5148fc36501153d14bfd42b6  q4/pool.hpp
+bdd2d1fc1215c728dab5ed08209302cf794d58f59426ce08934eab74929c8684  src/experts.asm
+4a8d89639f8216fb1510054dec21746f8af70444619b5b8507a26696662382cd  pair_final.py
+b9adafcb9a11d07b3e650b16fad3fd266f1118b7675c95084923d2f3f3cac10b  gate.csv
+f41b3f338636285186ced28f3a811d43cd47873a86945394bc0535c2085a2b4b  bench.csv

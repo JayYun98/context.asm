@@ -1,0 +1,15 @@
+0359c5b93292 b'The user wants'
+bf44ad7b026b b'The request asks'
+4a4fecb94a67 b'The request to'
+bf44ad7b026b b'The request asks'
+4a4fecb94a67 b'The request to'
+4a4fecb94a67 b'The request to'
+4a4fecb94a67 b'The request to'
+4a4fecb94a67 b'The request to'
+words 24
+2 diffs= 9 first= [5, 6, 7, 13, 14, 15]
+3 diffs= 9 first= [5, 6, 7, 13, 14, 15]
+4 diffs= 9 first= [5, 6, 7, 13, 14, 15]
+5 diffs= 9 first= [5, 6, 7, 13, 14, 15]
+6 diffs= 9 first= [5, 6, 7, 13, 14, 15]
+7 diffs= 9 first= [5, 6, 7, 13, 14, 15]
