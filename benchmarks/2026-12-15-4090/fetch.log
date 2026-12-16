@@ -1,0 +1,16 @@
+start main.gguf 10:56:00
+start ple.gguf 10:56:00
+start engine.tgz 10:56:00
+engine.tgz.part: OK
+ready engine.tgz 10:56:13
+start ultra.strata 10:56:21
+ple.gguf.part: OK
+ready ple.gguf 10:58:27
+main.gguf.part: OK
+ready main.gguf 10:59:59
+start ple8.gguf 10:59:59
+ultra.strata.part: OK
+ready ultra.strata 11:02:09
+ple8.gguf.part: OK
+ready ple8.gguf 11:05:03
+complete

@@ -1,0 +1,5 @@
+token counts [55, 55, 55, 55, 1115, 1115, 1115, 4075, 4075, 4075, 16075, 16075, 16075]
+ultra-int8 ['engine/strata-q4-lite', '--model', 'ultra.strata', '--ple-gguf', 'ple8.gguf', '--device', '0', '--max-ctx', '131072', '--kv', 'int8', '--vram-reserve', '1536', '--prompts', 'prompts.txt', '--gen', '100']
+exit 0
+ultra-fp16 ['engine/strata-q4-lite', '--model', 'ultra.strata', '--ple-gguf', 'ple8.gguf', '--device', '0', '--max-ctx', '32768', '--kv', 'fp16', '--chunk', '4096', '--vram-reserve', '1536', '--prompts', 'prompts.txt', '--gen', '100']
+exit 0

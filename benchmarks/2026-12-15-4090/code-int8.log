@@ -1,0 +1,30 @@
+strata: the PLE table (20.3 GiB) was not locked in RAM: this program may lock only 0.0 GiB (RLIMIT_MEMLOCK). It still works, with the table's pages faulted in but reclaimable; the lock was measured up to 6% faster in decode (#4671). In a systemd service set LimitMEMLOCK=infinity, elsewhere run `ulimit -l unlimited`
+PLE table: the lock in RAM failed (): reading rows from the drive
+q4lite elastic: KV grows to 9216 cells (20 chunks from free card memory, 0 taken from the experts)
+q4lite elastic: KV grows to 13312 cells (20 chunks from free card memory, 0 taken from the experts)
+q4lite elastic: KV grows to 9216 cells (20 chunks from free card memory, 0 taken from the experts)
+q4lite elastic: KV grows to 13312 cells (20 chunks from free card memory, 0 taken from the experts)
+q4lite elastic: KV grows to 9216 cells (20 chunks from free card memory, 0 taken from the experts)
+q4lite elastic: KV grows to 13312 cells (20 chunks from free card memory, 0 taken from the experts)
+model Qwen4-35B-A3B-Ultra tier ultra format strata_v1.2 geometry q4_lite, 894 trunk tensors
+PLE table Q8_0: 160003086 rows
+q4lite: mixers state arena 539.4 MiB for 1 slot(s)
+q4lite tier: the placement keeps at least 40 experts of every slab size on the card so the swaps can pair them
+q4lite tier: slab size classes (bytes: on the card / all): 1785856: 728 / 2640; 2179072: 40 / 640; 2441216: 4028 / 4560; 3227648: 2396 / 2400;
+q4lite tier: 18076 of 23830 MiB of experts on the card (70.2 % of the experts), the rest in pinned RAM; floor 1536 MiB, 11.6 s
+experts: 7192 in VRAM (17.65 GiB), 3048 in pinned host memory (5.62 GiB), ranked by STRP profile; card free before 19.15 GiB (elastic)
+kv: 0.12 of 1.29 GiB mapped under 40 pools (virtual, grows with the context)
+tier: 9038 of 11915 chunks of experts on the card (70.2 % of the experts), 0 chunks given to the KV, 0 taken back
+q4lite: trunk 2.77 GiB, experts 23.27 GiB, 40 layers, load 0.7 s, packed S8 copies 0.00 GiB
+prompt 0 (512 tokens): prefill 0.38 s; plain decode 100 tokens 0.99 s (100.33 tok/s)
+prompt 1 (1115 tokens): prefill 0.69 s; plain decode 100 tokens 0.94 s (105.86 tok/s)
+prompt 2 (4075 tokens): prefill 1.76 s; plain decode 100 tokens 0.91 s (109.30 tok/s)
+prompt 3 (16075 tokens): prefill 6.51 s; plain decode 100 tokens 0.93 s (106.40 tok/s)
+prompt 4 (1115 tokens): prefill 0.51 s; plain decode 100 tokens 0.79 s (125.87 tok/s)
+prompt 5 (4075 tokens): prefill 1.53 s; plain decode 100 tokens 0.84 s (117.89 tok/s)
+prompt 6 (16075 tokens): prefill 6.25 s; plain decode 100 tokens 0.88 s (112.37 tok/s)
+prompt 7 (1115 tokens): prefill 0.52 s; plain decode 100 tokens 0.78 s (127.72 tok/s)
+prompt 8 (4075 tokens): prefill 1.50 s; plain decode 100 tokens 0.84 s (118.51 tok/s)
+prompt 9 (16075 tokens): prefill 6.20 s; plain decode 100 tokens 0.90 s (110.01 tok/s)
+usage tracking: 94 rounds, 6004 swaps, 93.1 % of the routed experts were on the card (first round 84.8 %, now 96.3 %)
+drive reads of experts: 0 (every expert was in VRAM or pinned RAM)
