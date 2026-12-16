@@ -21,7 +21,7 @@ Use the native ABI v1 pipes with temperature zero. Omit `--context-cache` for a 
 
 Each eligible BEGIN looks up the longest complete token prefix strictly shorter than the prompt. The engine keeps its original chunk boundaries. It saves at most one new checkpoint at the last full chunk before the end, capped to fit the record. A prompt exactly one chunk long seeds later extensions. Shorter prompts bypass the cache. The upstream default chunk size is 512. READY reports the restored token count. Forward always runs on a nonempty suffix to regenerate the final hidden state, logits and per-step scratch.
 
-Two 128 MiB record slots share one core scratch record. One additional CPU-visible NVRM system allocation holds at most 128 MiB for synchronous DMA. A record includes the 80-byte core header, u32 IDs and a payload. The payload starts with position, two PLE predecessor IDs and a runtime profile. Then come each layer's used K and V rows or complete convolution and SSM buffers, followed by all nine PLE history rows. The engine waits for forward completion. Each copy waits for its semaphore. A failed save leaves the live forward state intact. The driver primitive has no recoverable DMA error or timeout result.
+The adapter sizes two slots, a scratch record and the CPU-visible DMA buffer from the model and sequence limit. See [capacity and asynchronous prefetch](async.md). A record includes the 80-byte core header, u32 IDs and a payload. The payload starts with position, two PLE predecessor IDs and a runtime profile. Then come each layer's used K and V rows or complete convolution and SSM buffers, followed by all nine PLE history rows. The engine waits for forward completion. Each copy waits for its semaphore. A failed save leaves the live forward state intact. The driver primitive has no recoverable DMA error or timeout result.
 
 ## Optional disk build
 
@@ -29,7 +29,8 @@ Generate a dedicated 32-byte binary namespace for one immutable model, tokenizer
 
 ```sh
 set -e
-sha256sum "$MODEL" "$PLE" llm-asm/context_q4.inc llm-asm/overlay.patch > llm-asm/build/identity
+sha256sum "$MODEL" "$PLE" llm-asm/context_q4.inc llm-asm/overlay.patch \
+  llm-asm/async.patch llm-asm/parity.patch build/context.o > llm-asm/build/identity
 printf '%s\n' 'db1c051 sm86 chunk=64 fp16 imma max_seq=4096 no-mtp' >> llm-asm/build/identity
 openssl dgst -sha256 -binary llm-asm/build/identity > llm-asm/context.domain
 make -C llm-asm Q4_DISK=1 test all
@@ -38,13 +39,13 @@ llm-asm/build/disk/qwen35 -m "$MODEL" --ple-gguf "$PLE" --gpu 0 \
     --serve-abi --no-mtp --context-cache --prefill-chunk 64 3<"$CACHE_DIR"
 ```
 
-Use one writer per dedicated, trusted directory. The disk build binds eight slots only if inherited FD 3 is a directory. Otherwise it uses DRAM alone. Rebuild with a new namespace when inputs change. The engine cannot detect replacement weights behind the same namespace. It also checks chunk size, KV precision, IMMA mode and PLE presence at restore time.
+Use one writer per dedicated, trusted directory. The disk build binds eight slots only if inherited FD 3 is a directory. Otherwise it uses DRAM alone. Rebuild with a new namespace when inputs change. In particular, never reuse checkpoints made before the PLE fix. The engine cannot detect replacement weights behind the same namespace. It also checks chunk size, KV precision, IMMA mode and PLE presence at restore time.
 
 ## Verification limits
 
 `test` runs the patched ABI loop and real core with a byte tokenizer, simulated forward and memory copies. It poisons device state between requests and checks restored bytes, unused KV tails, READY counts and response frames. The disk variant also starts new processes against the same directory.
 
-On an SM86 GPU, compare cold and enabled runs with identical flags and tokenized prompts A, B, A, then a divergent suffix. Use prompts longer than one chunk. Compare generated token IDs and the live KV, recurrence and PLE bytes at the same positions. Check READY counts, including zero for misses and sampled requests. Repeat across process restarts for disk. The mock cannot establish GPU ordering, allocation support, numerical parity or performance.
+On the target GPU, compare cold and enabled runs with identical flags and tokenized prompts A, B, A, then a divergent suffix. Use prompts longer than one chunk. Compare generated token IDs and the live KV, recurrence and PLE bytes at the same positions. Check READY counts, including zero for misses and sampled requests. Repeat across process restarts for disk. The mock cannot establish GPU ordering, allocation support, numerical parity or performance. See the [SM89 run](../benchmarks/4090-p8/REPORT.md) for the tested model and settings.
 
 ## Scheduler and full-pipeline checks
 

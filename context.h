@@ -29,6 +29,14 @@ int64_t cc_flush(cc_cache *, const uint32_t *ids, uint64_t count);
 uint64_t cc_prefetch(cc_cache *, const uint32_t *ids, uint64_t count);
 uint64_t cc_schedule(cc_cache *, const cc_span *spans, uint64_t count, uint64_t budget);
 
+/* One file read per cache. Caller leaves the forked worker to cc_complete.
+   Submit snapshots ids and returns 1 if started, 0 if busy/unavailable.
+   Complete returns promoted tokens, 0 on miss/idle/discard or -11 while
+   pending (wait == 0). A new installation invalidates a pending read.
+   Rebinding or destroying drains and discards any outstanding worker. */
+uint64_t cc_submit(cc_cache *, const uint32_t *ids, uint64_t count);
+int64_t cc_complete(cc_cache *, uint64_t wait);
+
 /* One request per connected blocking socket. Caller sets timeouts and closes. */
 int64_t cc_serve(cc_cache *, uint64_t fd);
 int64_t cc_fetch(cc_cache *, uint64_t fd, const uint32_t *ids, uint64_t count);

@@ -23,7 +23,7 @@ check-domain:
 $(OUT):
 	mkdir -p $@
 
-$(BIN): $(ENGINE)/main.asm context_q4.inc $(CORE) $(DOMAIN) | $(OUT)
+$(BIN): $(ENGINE)/main.asm $(ENGINE)/serve_abi.inc context_q4.inc $(CORE) $(DOMAIN) | $(OUT)
 	cp context_q4.inc $(ENGINE)/
 	$(MAKE) -C $(ENGINE) BUILD=build-$(MODE) ASMFLAGS="$(FLAGS)" CONTEXT_OBJ=$(CORE)
 	cp $(ENGINE)/build-$(MODE)/qwen35 $@

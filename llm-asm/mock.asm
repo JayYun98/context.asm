@@ -1,7 +1,7 @@
 ; Real patched ABI loop and context core, byte tokenizer and in-memory GPU.
 bits 64
 %define QKV 16
-%define Q4_RECORD (512*1024)
+%define LARGE (128 << 20)
 %define HIST (8192*9*4)
 %define MAX 32
 section .data
@@ -25,19 +25,19 @@ s_ple_hist: dq hist
 tok_end: dd -1
 section .bss
 layers: resb 2*320
-text_ids: resd 256
+text_ids: resd 131072
 sample_history: resd MAX
 temperature: resd 1
 position: resq 1
 ple_prev: resd 2
-stage: resb Q4_RECORD
+stage: resb LARGE + (512 << 10)
+fail_alloc: resb 1
 device_state:
-keys: resb MAX*16
-values: resb MAX*16
+keys: resb MAX*16+1
+values: resb MAX*16+1
 conv: resb 24
-ssm: resb 64
 hist: resb HIST
-device_end:
+ssm: resb LARGE
 section .text
 global _start
 _start:
@@ -69,14 +69,25 @@ _start:
     mov qword [prefill_limit],2
 .limit:
     cmp al,'s'
-    jne serve_abi_loop
-    mov qword [ssm_bytes],Q4_RECORD
+    jne .large
+    mov qword [ssm_bytes],-1
+.large:
+    cmp al,'l'
+    jne .fail
+    mov qword [ssm_bytes],LARGE
+.fail:
+    cmp al,'a'
+    sete [fail_alloc]
     jmp serve_abi_loop
 
 gpu_alloc:
-    cmp rdi,Q4_RECORD
+    xor eax,eax
+    cmp byte [fail_alloc],0
+    jne .done
+    cmp rdi,LARGE+(512 << 10)
     ja bad_shape
     mov eax,stage
+.done:
     ret
 gpu_dma_copy:
     mov rcx,rdx
@@ -84,15 +95,22 @@ gpu_dma_copy:
     ret
 
 encode_raw:
+    cmp rdi,text_ids
+    jne .encode
     ; Poison the entire device between requests, including unused KV rows.
     mov qword [position],-1
     mov qword [ple_prev],-2
     push rdi
     mov edi,device_state
-    mov ecx,device_end-device_state
+    mov ecx,ssm-device_state+64
+    cmp qword [ssm_bytes],LARGE
+    jne .poison
+    add ecx,LARGE-64
+.poison:
     mov al,0xcc
     rep stosb
     pop rdi
+.encode:
     mov rcx,rdx
 .next:
     movzx eax,byte [rsi]
@@ -143,7 +161,12 @@ pattern:
     mov [ple_prev+4],r10d
 .buffers:
     REGION conv,24,r9b
-    REGION ssm,64,r10b
+    mov ecx,64
+    cmp qword [ssm_bytes],LARGE
+    jne .ssm
+    mov ecx,LARGE
+.ssm:
+    REGION ssm,ecx,r10b
     xor r9b,r10b
     REGION hist,HIST,r9b
     xor edx,edx
@@ -198,7 +221,7 @@ sample_logits:
     mov eax,[ple_prev+4]
     ret
 decode_token_piece:
-    mov esi,ple_prev+4
+    mov esi,abi_pending_tok
     mov edx,1
     ret
 init_sampling:
@@ -206,6 +229,12 @@ project_head:
 flush_graph:
     ret
 decode_step_and_head:
+    push rdi
+    xor ebx,ebx
+    call pattern
+    pop rax
+    inc eax
+    ret
 bad_shape:
     mov edi,42
     jmp exit

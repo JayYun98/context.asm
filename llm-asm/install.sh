@@ -12,7 +12,13 @@ if [ ! -f build/scheduler/scheduler.asm ]; then
     tar -xf build/scheduler.tar -C build/scheduler
     rm build/scheduler.tar
 fi
-if [ -f build/upstream/overlay.patch ] && cmp -s overlay.patch build/upstream/overlay.patch; then
+if [ -d build/upstream ]; then
+    for patchfile in overlay.patch async.patch parity.patch; do
+        if ! cmp -s "$patchfile" "build/upstream/$patchfile"; then
+            echo "Stale $patchfile: move llm-asm/build/upstream aside and reinstall." >&2
+            exit 1
+        fi
+    done
     echo 'Using existing disposable llm-asm/build/upstream'
     exit 0
 fi
@@ -22,6 +28,8 @@ git -C "$src" archive "$pin" "$engine" 00-engine/kernels/sm86/dense \
 tar -xf build/upstream/pin.tar -C build/upstream
 rm build/upstream/pin.tar
 patch -s -F 0 -d "build/upstream/$engine" -p1 < overlay.patch
-cp overlay.patch build/upstream/
+patch -s -F 0 -d "build/upstream/$engine" -p1 < async.patch
+patch -s -F 0 -d build/upstream -p1 < parity.patch
+cp overlay.patch async.patch parity.patch build/upstream/
 cp context_q4.inc "build/upstream/$engine/"
 echo "Prepared llm.asm $pin in llm-asm/build/upstream"

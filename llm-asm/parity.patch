@@ -1,0 +1,104 @@
+diff --git a/00-engine/kernels/sm86/qwen35-moe/main.asm b/00-engine/kernels/sm86/qwen35-moe/main.asm
+--- a/00-engine/kernels/sm86/qwen35-moe/main.asm
++++ b/00-engine/kernels/sm86/qwen35-moe/main.asm
+@@ -1,6 +1,7 @@
+ bits 64
+ default rel
+ %define CHUNK 512
++%define ATTN_STRIPE_POS 512
+ %include "p20_flags.inc"
+ %include "nvrm_consts.inc"
+ extern gpu_init,gpu_alloc,gpu_fill_qmd_base,gpu_submit_compute,gpu_wait_u64,gpu_dma_copy
+diff --git a/00-engine/kernels/sm86/qwen35-moe/host_device.asm b/00-engine/kernels/sm86/qwen35-moe/host_device.asm
+--- a/00-engine/kernels/sm86/qwen35-moe/host_device.asm
++++ b/00-engine/kernels/sm86/qwen35-moe/host_device.asm
+@@ -469,7 +469,7 @@
+     push rbx
+     push r12
+     mov r12d,edi
+-    cmp qword [position],1024
++    cmp qword [position],ATTN_STRIPE_POS
+     setae al
+     cmp al,[dec_long]
+     je .geometry_ready
+diff --git a/00-engine/kernels/sm86/qwen35-moe/host_graph.asm b/00-engine/kernels/sm86/qwen35-moe/host_graph.asm
+--- a/00-engine/kernels/sm86/qwen35-moe/host_graph.asm
++++ b/00-engine/kernels/sm86/qwen35-moe/host_graph.asm
+@@ -3771,7 +3771,7 @@
+     je .fa_qk_std
+     cmp qword [hdim],256
+     jne .fa_qk_std
+-    cmp qword [position],512
++    cmp qword [position],ATTN_STRIPE_POS
+     jae .fa_qk_std
+     mov rax,[rope_dim]
+     test eax,1
+@@ -3893,7 +3893,7 @@
+ .fa_attn_dec:
+     cmp qword [batch],4
+     ja .fa_vector
+-    cmp qword [position],512
++    cmp qword [position],ATTN_STRIPE_POS
+     jb .fa_vector
+     cmp qword [hdim],256
+     jne .fa_vector
+@@ -5494,7 +5494,7 @@
+
+ ; Build a reusable single-submit graph for the current attention geometry.
+ build_decode_graph:
+-    cmp qword [position],1024
++    cmp qword [position],ATTN_STRIPE_POS
+     setae byte [dec_long]
+     mov rax,[dec_pool]
+     mov [target_pool],rax
+diff --git a/00-engine/kernels/sm86/qwen35-moe/host_qwen4.asm b/00-engine/kernels/sm86/qwen35-moe/host_qwen4.asm
+--- a/00-engine/kernels/sm86/qwen35-moe/host_qwen4.asm
++++ b/00-engine/kernels/sm86/qwen35-moe/host_qwen4.asm
+@@ -1560,7 +1560,7 @@
+     push r13
+     push r14
+     push qword [batch]
+-    cmp qword [mtp_pos],512
++    cmp qword [mtp_pos],ATTN_STRIPE_POS
+     setae byte [mtp_draft_long]
+
+     ; Helper inline: bake draft0 (R_in = s_mtp_R_last) then draft1 (R_in = sR)
+@@ -1669,7 +1669,7 @@
+ build_mtp_verify_graph:
+     push rbx
+     push qword [batch]
+-    cmp qword [position],512
++    cmp qword [position],ATTN_STRIPE_POS
+     setae byte [mtp_verify_long]
+     mov rax,[mtp_verify_pool]
+     mov [target_pool],rax
+@@ -1776,7 +1776,7 @@
+     mov ebx,edx
+     mov r12,rsi
+     ; Rebake draft pools once if kv_pos crosses 512
+-    cmp r12,512
++    cmp r12,ATTN_STRIPE_POS
+     setae al
+     cmp al,[mtp_draft_long]
+     je .msd_ready
+@@ -1895,7 +1895,7 @@
+
+     ; 4. Trunk verify batch = K + 1 (= 4) via pre-baked mtp_verify_pool (ONE doorbell ring!)
+     ; Rebake verify pool once if position crosses 512 (activates 8-way split-K stripes!)
+-    cmp qword [position],512
++    cmp qword [position],ATTN_STRIPE_POS
+     setae al
+     cmp al,[mtp_verify_long]
+     je .mtp_ver_ready
+diff --git a/00-engine/kernels/sm86/qwen35-moe/kernels_qwen4.asm b/00-engine/kernels/sm86/qwen35-moe/kernels_qwen4.asm
+--- a/00-engine/kernels/sm86/qwen35-moe/kernels_qwen4.asm
++++ b/00-engine/kernels/sm86/qwen35-moe/kernels_qwen4.asm
+@@ -468,7 +468,7 @@
+     S_LOP3_I            R26, R13, 0x80000000, LOP3_AND, CTRL_ALU(1) ; sign_bit
+     S_LOP3_I            R27, R13, 0x7fffffff, LOP3_AND, CTRL_ALU(6) ; abs_s
+     S_ISETP_U32_I       CMP_EQ, P2, R27, 0, CTRL_ALU(1)
+-    S_MOV_I             R28, 0x358637bd, CTRL_ALU(4)    ; 1e-6f
++    S_MOV_I             R28, 0x358637bd, CTRL_ALU(6)    ; R28 must be ready for the next FMAX (SM89)
+     S_FMAX_R            R28, R27, R28, CTRL_ALU(6)      ; clamped = max(|s|, 1e-6)
+     S_MUFU              MUFU_RSQ, R29, R28, CTRL_WR(0, 4)
+     S_FMUL_R            R28, R28, R29, CTRL_WAIT(1, 6)  ; sqrt(clamped)

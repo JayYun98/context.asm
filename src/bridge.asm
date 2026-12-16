@@ -1,5 +1,6 @@
 bits 64
 default rel
+%include "limits.inc"
 section .note.GNU-stack noalloc noexec nowrite progbits
 section .data
 usage: db 'Usage: ctx-peer serve|fetch|prefetch (fd 3: directory; fd 4: connected stream for peers)',10
@@ -84,7 +85,7 @@ _start:
     cmp eax,0x4000
     jne .error
     mov edi,1
-    mov esi,128 << 20
+    mov esi,CC_RECORD_MAX           ; virtual reservation; pages fault in on use
     lea rdx,[domain]
     call cc_create
     test rax,rax

@@ -1,0 +1,57 @@
+--- a/serve_abi.inc
++++ b/serve_abi.inc
+@@ -8,2 +8,5 @@
+ %include "engine_abi_io.inc"
++%define ABI_PREFETCH 0x1004
++%define ABI_POLL     0x1005
++%define ABI_PREFETCH_RESULT 0x1106
+
+@@ -32,3 +35,3 @@
+     test    rax, rax
+-    jz      success
++    jz      .shutdown
+     js      .exit_err
+@@ -47,2 +50,6 @@
+     je      .do_cancel
++    cmp     eax, ABI_PREFETCH
++    je      .prefetch
++    cmp     eax, ABI_POLL
++    je      .poll
+
+@@ -59,2 +66,28 @@
+     jmp     .send_err
++
++.prefetch:
++    mov     rsi, [rel abi_pay_len]
++    cmp     rsi, ABI_MAX_PROMPT
++    ja      .exit_err
++    lea     rdi, [rel abi_rx_buf]
++    call    abi_read_exact
++    cmp     rax, 1
++    jne     .exit_err
++    call    q4_prefetch
++    jmp     .prefetch_result
++.poll:
++    cmp     qword [rel abi_pay_len], 0
++    jne     .exit_err
++    xor     esi, esi
++    call    q4_complete
++.prefetch_result:
++    mov     [rel abi_ready_pay], eax
++    mov     edi, ABI_PREFETCH_RESULT
++    lea     rsi, [rel abi_ready_pay]
++    mov     edx, 4
++    mov     rcx, [rel abi_req_id]
++    call    abi_send_frame
++    test    rax, rax
++    js      .exit_err
++    jmp     .cmd_lp
+
+@@ -233,3 +266,7 @@
+
++.shutdown:
++    call    q4_shutdown
++    jmp     success
+ .exit_err:
++    call    q4_shutdown
+     mov     edi, 1

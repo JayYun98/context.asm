@@ -90,9 +90,10 @@ if __name__ == "__main__":
     parser.add_argument("model", type=Path)
     parser.add_argument("ple", type=Path)
     parser.add_argument("--disk", action="store_true", help="require a disk-enabled build")
+    parser.add_argument("--gpu", type=int, default=0, help="PCI-sorted llm.asm device index")
     args = parser.parse_args()
     cmd = [args.engine.resolve(), "-m", args.model.resolve(), "--ple-gguf", args.ple.resolve(),
-           "--gpu", "0", "--no-mtp", "--kv-fp16", "--max-seq", "4096",
+           "--gpu", str(args.gpu), "--no-mtp", "--kv-fp16", "--max-seq", "4096",
            "--prefill-chunk", "512", "--serve-abi"]
     a = b"List the colors in this text: " + b"red blue green yellow " * 270 + b"\nAnswer:"
     b = b"Count the animals in this text: " + b"cat dog bird frog " * 270 + b"\nAnswer:"

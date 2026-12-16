@@ -1,5 +1,6 @@
 bits 64
 default rel
+%include "limits.inc"
 section .note.GNU-stack noalloc noexec nowrite progbits
 section .text
 
@@ -16,6 +17,9 @@ struc Cache
     .files:     resq 1
     .status:    resq 1
     .tier:      resq 1
+    .worker:    resq 1
+    .incoming:  resq 1
+    .stale:     resq 1
     .temp:      resb 48
     .path:      resb 32
 endstruc
@@ -57,7 +61,7 @@ cc_create:
     ja .fail
     cmp rsi,Record_size+5
     jb .fail
-    cmp rsi,0x7ffff000
+    cmp rsi,CC_RECORD_MAX
     ja .fail
     test rdx,rdx
     jz .fail
@@ -101,6 +105,7 @@ cc_create:
     ret
 
 cc_destroy:
+    call discard_worker
     mov rsi,[rdi+Cache.size]
     mov eax,11
     syscall
@@ -166,6 +171,7 @@ install:
     mov rsi,r13
     mov rcx,[rsi+Record.size]
     rep movsb
+    mov qword [r12+Cache.stale],1
     inc qword [r12+Cache.clock]
     mov rdx,[r12+Cache.clock]
     mov [rax-8],rdx
@@ -265,4 +271,5 @@ lookup:
 
 %include "record.inc"
 %include "storage.inc"
+%include "async.inc"
 %include "peer.inc"

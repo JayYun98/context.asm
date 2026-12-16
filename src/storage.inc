@@ -9,6 +9,7 @@ cc_bind:
     cmp rsi,0x7fffffff
     ja .bad
 .set:
+    call discard_worker
     mov [rdi+Cache.dir],rsi
     mov [rdi+Cache.files],rdx
     mov eax,1
@@ -290,7 +291,7 @@ disk_candidate:
 
 ; Load the selected file again from byte zero. No admission until all
 ; bytes, exact EOF, token prefix and digest have been verified.
-load_disk:
+read_verified:
     enter_fn
     sub rsp,16
     mov r12,rdi
@@ -334,10 +335,11 @@ load_disk:
     lea rdi,[rbx+Record_size]
     repe cmpsd
     jne .bad
-    mov rdi,r12
-    mov rsi,rbx
-    mov rdx,[rbx+Record.size]
-    call cc_import
+    mov rdi,rbx
+    call digest
+    cmp [rbx+Record.digest],rax
+    jne .bad
+    mov eax,1
     jmp .close
 .bad:
     xor eax,eax
@@ -374,9 +376,12 @@ resolve:
     mov rsi,r13
     mov rdx,r14
     mov rcx,rax
-    call load_disk
+    call read_verified
     test rax,rax
     jz .ram
+    mov rdi,r12
+    mov rsi,[r12+Cache.scratch]
+    call install
     mov qword [r12+Cache.tier],2
     mov rdi,r12
     mov rsi,r13

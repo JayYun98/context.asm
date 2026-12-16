@@ -1,7 +1,10 @@
-; One resident, immutable graph per process. Hooked only into ABI_BEGIN.
+; One resident, immutable graph per process.
 extern cc_create, cc_match, cc_put
 %ifndef Q4_RECORD
-%define Q4_RECORD (128 << 20)
+%define Q4_RECORD 0x7ffff000        ; cc_create ceiling
+%endif
+%if Q4_RECORD < 85 || Q4_RECORD > 0x7ffff000
+%error Q4_RECORD outside core bounds
 %endif
 %define Q4_HEADER 24                ; position, ple_prev[2], runtime profile
 %define Q4_SLOTS 2
@@ -27,6 +30,7 @@ q4_host: resq 1
 q4_cached: resq 1
 q4_target: resq 1
 q4_capacity: resq 1
+q4_payload: resq 1
 q4_profile: resq 1
 q4_fixed: resq 1
 q4_stride: resq 1
@@ -44,9 +48,11 @@ section .text
     mov rax,%2
     mov [rdi+8],rax
     add [q4_fixed],rax
+    jc .off
     mov rax,%3
     mov [rdi+16],rax
     add [q4_stride],rax
+    jc .off
     add rdi,24
 %endmacro
 q4_init:
@@ -68,7 +74,15 @@ q4_init:
     ja .off
     cmp byte [kv_half],1
     ja .off
+    mov rax,[max_seq]
+    dec rax
+    cmp rax,65535
+    ja .off
     mov rax,[prefill_limit]
+    test rax,rax
+    jz .off
+    cmp rax,[max_seq]
+    ja .off
     shl rax,8
     mov al,[kv_half]
     shl rax,8
@@ -78,6 +92,10 @@ q4_init:
     setne al
     mov [q4_profile],rax
     mov r8,[kvwidth]
+    test r8,r8
+    jz .off
+    cmp r8,0x7ffff000
+    ja .off
     shl r8,2
     mov cl,[kv_half]
     shr r8,cl
@@ -132,6 +150,7 @@ q4_init:
     and rsp,-16
     imul rax,[q4_stride]
     add rax,[q4_fixed]
+    mov [q4_payload],rax
     mov rdi,rax
     mov esi,1|2|8|32
     call gpu_alloc
@@ -139,7 +158,9 @@ q4_init:
     jz .done
     mov [q4_host],rax
     mov edi,Q4_SLOTS
-    mov esi,Q4_RECORD
+    mov rsi,[q4_capacity]
+    lea rsi,[rsi*4+80]
+    add rsi,[q4_payload]
     mov edx,q4_namespace
     call cc_create
     mov [q4_cache],rax
@@ -208,10 +229,85 @@ q4_transfer:
     pop rbx
     ret
 
+q4_checkpoint:
+    dec rax
+    xor edx,edx
+    div qword [prefill_limit]
+    imul rax,[prefill_limit]
+    cmp rax,[q4_capacity]
+    cmova rax,[q4_capacity]
+    ret
+
+%ifdef ABI_PREFETCH
+extern cc_submit, cc_complete, cc_destroy
+section .bss
+q4_prefetch_ids: resd ABI_MAX_PROMPT
+section .text
+q4_prefetch:
+    xor eax,eax
+    cmp qword [q4_cache],0
+    je .ret
+    mov rdx,[abi_pay_len]
+    test rdx,rdx
+    jz .ret
+    push rbp
+    mov rbp,rsp
+    and rsp,-16
+    mov edi,q4_prefetch_ids
+    mov esi,abi_rx_buf
+    call encode_raw
+    sub rdi,q4_prefetch_ids
+    shr rdi,2
+    xor eax,eax
+    cmp rdi,[max_seq]
+    ja .done
+    cmp rdi,[prefill_limit]
+    jbe .done
+    mov rax,rdi
+    call q4_checkpoint
+    mov rdx,rax
+    mov rdi,[q4_cache]
+    mov esi,q4_prefetch_ids
+    call cc_submit
+.done:
+    leave
+.ret:
+    ret
+
+q4_complete:
+    xor eax,eax
+    mov rdi,[q4_cache]
+    test rdi,rdi
+    jz .ret
+    push rbp
+    mov rbp,rsp
+    and rsp,-16
+    call cc_complete
+    leave
+.ret:
+    ret
+
+q4_shutdown:
+    mov rdi,[q4_cache]
+    test rdi,rdi
+    jz .ret
+    push rbp
+    mov rbp,rsp
+    and rsp,-16
+    call cc_destroy
+    leave
+.ret:
+    ret
+%endif
+
 ; ABI_BEGIN has already encoded the entire prompt and checked max_seq.
 ; Entered from the engine's _start stack, align before calling SysV code.
 q4_prefill:
     mov qword [q4_cached],0
+%ifdef ABI_PREFETCH
+    mov esi,1
+    call q4_complete
+%endif
     cmp qword [q4_cache],0
     je .cold
     cmp dword [abi_use_sample],0
@@ -222,12 +318,7 @@ q4_prefill:
     ; Leave at least one token for forward to regenerate head_in. Also
     ; save a single full chunk for a later extension of that prompt.
     je .target
-    dec rax
-    xor edx,edx
-    div qword [prefill_limit]
-    imul rax,[prefill_limit]
-    cmp rax,[q4_capacity]
-    cmova rax,[q4_capacity]
+    call q4_checkpoint
 .target:
     mov [q4_target],rax
     push rbp
@@ -237,10 +328,10 @@ q4_prefill:
     mov esi,text_ids
     mov rdx,[abi_prompt_toks]
     dec rdx
+    cmp rdx,[q4_target]
+    cmova rdx,[q4_target]
     mov rcx,[q4_host]
-    mov r8,[q4_capacity]
-    imul r8,[q4_stride]
-    add r8,[q4_fixed]
+    mov r8,[q4_payload]
     call cc_match
     test rax,rax
     jz .miss

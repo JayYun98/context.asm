@@ -23,7 +23,7 @@ def check(cases, *flags, directory=None):
     cmd = [exe, *flags]
     if directory:
         cmd = ["sh", "-c", 'exec 3<"$1"; shift; exec "$@"', "test", directory, *cmd]
-    run = subprocess.run(cmd, input=requests, stdout=subprocess.PIPE, timeout=10)
+    run = subprocess.run(cmd, input=requests, stdout=subprocess.PIPE, timeout=60 if "large" in flags else 10)
     if run.returncode or run.stdout != expected:
         raise AssertionError((cmd, run.returncode, run.stdout, expected))
 
@@ -33,10 +33,11 @@ for flag in [(), ("fp32",)]:
            (b"abcd!", 0, 0.5), (b"abcd?", 4), (b"abcX?", 0),
            (b"abcdefgh!", 4), (b"abcdefgh?", 8), (b"abcdefgh", 4)], *flag)
 
-for flag in ("disabled", "mtp", "other-model", "size-overflow"):
+for flag in ("disabled", "mtp", "other-model", "size-overflow", "alloc-failure"):
     check([(b"abcdefgh!", 0), (b"abcdefgh?", 0)], flag)
 
-print("ABI OK: A/B/A, whole checkpoints, suffix, FP16/32, sampling, bypasses")
+check([(b"abcdefgh!", 0), (b"abcdefgh?", 8)], "large")
+print("ABI OK: >128 MiB, allocation failure, A/B/A, whole checkpoints, suffix, FP16/32, sampling, bypasses")
 if mode in ("disk", "disk-fixture"):
     with tempfile.TemporaryDirectory(dir="build") as folder:
         check([(b"abcdefgh!", 0)], directory=folder)
