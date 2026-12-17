@@ -35,9 +35,12 @@ $(MOCK): mock.asm context_q4.inc $(ENGINE)/serve_abi.inc $(CORE) $(DOMAIN) | $(O
 test: $(MOCK)
 	python3 -B test_abi.py $(MOCK) $(MODE)
 
-.PHONY: test-disk
+.PHONY: test-disk test-replay
 test-disk:
 	$(MAKE) FIXTURE=1 test all
+
+test-replay:
+	python3 -B test_4090.py -v
 
 SCHED := build/scheduler
 .PHONY: test-scheduler

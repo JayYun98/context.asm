@@ -28,10 +28,12 @@ layers: resb 2*320
 text_ids: resd 131072
 sample_history: resd MAX
 temperature: resd 1
-position: resq 1
-ple_prev: resd 2
 stage: resb LARGE + (512 << 10)
 fail_alloc: resb 1
+trace_state: resb 1
+alignb 8
+position: resq 1
+ple_prev: resd 2
 device_state:
 keys: resb MAX*16+1
 values: resb MAX*16+1
@@ -45,6 +47,12 @@ _start:
     mov byte [q4_enabled],1
     cmp qword [rsp],1
     je serve_abi_loop
+    cmp qword [rsp],3
+    jne .mode
+    mov rax,[rsp+24]
+    cmp byte [rax],'t'
+    sete [trace_state]
+.mode:
     mov rax,[rsp+16]
     mov al,[rax]
     cmp al,'d'
@@ -197,7 +205,26 @@ pattern:
     jne bad_shape
     ret
 
+dump_state:
+    push rsi
+    push rdx
+    mov eax,1
+    mov edi,2
+    mov esi,position
+    mov edx,ssm+64-position
+    syscall
+    cmp rax,rdx
+    jne bad_shape
+    pop rdx
+    pop rsi
+    ret
+
 prefill_ids:
+    cmp byte [trace_state],1
+    jne .forward
+    inc byte [trace_state]
+    call dump_state
+.forward:
     mov rax,[position]
     lea rcx,[text_ids+rax*4]
     cmp rsi,rcx
@@ -214,10 +241,14 @@ prefill_ids:
     mov ebx,1
     jmp pattern
 greedy_head:
-sample_logits:
+    cmp byte [trace_state],0
+    je .head
+    call dump_state
+.head:
     mov rax,[position]
     cmp rax,[abi_prompt_toks]
     jne bad_shape
+sample_logits:
     mov eax,[ple_prev+4]
     ret
 decode_token_piece:
@@ -231,6 +262,14 @@ flush_graph:
 decode_step_and_head:
     push rdi
     xor ebx,ebx
+    call pattern
+    mov rcx,[position]
+    cmp rcx,[max_seq]
+    jae bad_shape
+    mov eax,[rsp]
+    mov [text_ids+rcx*4],eax
+    inc qword [position]
+    mov ebx,1
     call pattern
     pop rax
     inc eax
