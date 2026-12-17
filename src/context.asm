@@ -55,6 +55,14 @@ endstruc
 
 global cc_create, cc_destroy, cc_put, cc_match, cc_export, cc_import
 global cc_status, cc_tier
+global cc_abi_version, cc_record_version, cc_capture, cc_borrow
+cc_abi_version:
+    mov eax,1
+    ret
+cc_record_version:
+    mov eax,1
+    ret
+
 cc_create:
     lea rax,[rdi-1]
     cmp rax,1023
@@ -177,7 +185,13 @@ install:
     mov [rax-8],rdx
     leave_fn
 
+cc_capture:
+    test r9,r9
+    jz save_record.fail
+    jmp save_record
 cc_put:
+    xor r9d,r9d
+save_record:
     lea rax,[rdx-1]
     cmp rax,MAX_IDS-1
     ja .fail
@@ -191,6 +205,7 @@ cc_put:
     enter_fn
     mov r12,rdi
     mov r13,[r12+Cache.scratch]
+    mov r14,r9
     mov r9,MAGIC
     mov [r13+Record.magic],r9
     mov [r13+Record.size],rax
@@ -207,9 +222,21 @@ cc_put:
     mov rsi,r10
     mov rcx,rdx
     rep movsd
+    test r14,r14
+    jz .copy
+    ; SysV: enter_fn aligned rsp; r12/r13 survive the engine call.
+    mov rsi,rdi
+    mov rdi,r11
+    mov rdx,r8
+    call r14
+    cmp rax,[r13+Record.bytes]
+    jne .cancel
+    jmp .publish
+.copy:
     mov rsi,r11
     mov rcx,r8
     rep movsb
+.publish:
     mov rdi,r13
     call digest
     mov [r13+Record.digest],rax
@@ -226,10 +253,17 @@ cc_put:
 .done:
     mov eax,1
     leave_fn
+.cancel:
+    xor eax,eax
+    leave_fn
 .fail:
     xor eax,eax
     ret
 
+cc_borrow:
+    mov qword [rcx],0
+    mov r9d,2
+    jmp lookup
 cc_match:
     xor r9d,r9d
     jmp lookup
@@ -249,6 +283,8 @@ lookup:
     mov rdx,[rbx+Record.bytes]
     mov rax,[rbx+Record.count]
     lea rsi,[rbx+rax*4+Record_size]
+    cmp r15,2
+    je .borrow
     test r15,r15
     jz .copy
     mov rdx,[rbx+Record.size]
@@ -259,6 +295,10 @@ lookup:
     mov rdi,r13
     mov rcx,rdx
     rep movsb
+    jmp .touch
+.borrow:
+    mov [r13],rsi
+.touch:
     inc qword [r12+Cache.clock]
     mov rcx,[r12+Cache.clock]
     mov [rbx-8],rcx

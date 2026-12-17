@@ -2,6 +2,12 @@
 
 The [C API](../context.h) uses the Linux x86-64 System V ABI. Each cache has one owner. The caller supplies valid buffers for the duration of each call. The engine decides which bytes to save and validates the payload before resuming.
 
+## ABI 1
+
+`make` builds a linkable object, `libcontext.a`, and `libcontext.so.1` with no shared library dependencies. Use `make install PREFIX=/usr/local` to install the libraries, linker symlink and header. Packagers can pass `DESTDIR`. Link with `-lcontext`, or use the archive directly for a static core.
+
+The Linux x86-64 LP64 contract fixes the function signatures, result and span layouts in [context.h](../context.h). The cache handle stays opaque. New entry points may be added within a major version. Removing an entry point, changing its contract or changing a public layout requires a new SONAME and ABI version. `cc_abi_version()` and `cc_record_version()` report the two independent versions. Use `make test-abi` with a C11 compiler to check the shared library and saved bytes.
+
 ## Save and restore a prefix
 
 Link your program with `build/context.o`. This example assumes the engine has already run the first `prefix_len` tokens and serialized its state. All lengths and capacities except token counts are in bytes.
@@ -41,9 +47,11 @@ The arena reserves one extra record for scratch space, metadata, and 4 MiB for p
 | Call | Result |
 |---|---|
 | `cc_put` | Copies a nonempty payload. Returns 1 on admission to RAM. Replaces an identical key or evicts the least recently used slot. |
+| `cc_capture` | Calls the engine writer once with a bounded scratch destination after checking capacity. Only an exact byte count publishes the new record. The callback must not reenter this cache, retain pointers or unwind through assembly. |
+| `cc_borrow` | Returns the same prefix and length as a successful match, with a read-only pointer into RAM. A miss clears the pointer. Consume the bytes before the next cache call except tier/status queries. The address may only be four-byte aligned. |
 | `cc_match` | Copies the payload of the longest complete saved prefix. Returns the token count and payload size. A miss or a short output buffer returns zero for both. |
-| `cc_tier` | Reports the last match or export. 0 means miss, 1 means RAM, and 2 means the lookup loaded a file into RAM. |
-| `cc_status` | Reports the persistence result after an admitted put or flush. A negative Linux error means the file write failed or durability is uncertain. A successful RAM admission still stands. |
+| `cc_tier` | Reports the last match, borrow or export. 0 means miss, 1 means RAM, and 2 means the lookup loaded a file into RAM. |
+| `cc_status` | Reports the persistence result after an admitted put, capture or flush. A negative Linux error means the file write failed or durability is uncertain. A successful RAM admission still stands. |
 | `cc_destroy` | Drains a pending worker, discards its result, and releases the cache. |
 
 The engine can exclude the final token from the lookup to recompute logits. A match never returns a partial recurrent state.
@@ -65,11 +73,27 @@ A lookup checks the file headers and token IDs for a longer match than the best 
 
 Keep the default `SIGCHLD` handler and let the cache reap its worker. If another record enters RAM before the read completes, the cache discards the pending result. See [worker lifetime and the pipe protocol](../llm-asm/async.md).
 
-## Record format
+## Record format 1
 
 `cc_export` returns the whole record for a matching prefix. `cc_import` checks the record and admits it to RAM. To persist a resident record, call `cc_flush` with its exact key. A successful flush returns zero.
 
-The 80-byte header contains `CTXASM01`, total bytes, token count, payload bytes, the 32-byte domain, a digest, and a reserved zero. All numeric header fields are little-endian unsigned 64-bit integers. The token IDs follow as little-endian unsigned 32-bit integers, then the opaque payload. The [digest](../src/record.inc) detects corruption. It does not authenticate the writer.
+Files, exports and peer hits use exactly the same bytes. All integers are unsigned little-endian. No native structs, padding or trailing data.
+
+| Offset | Size | Meaning |
+|---:|---:|---|
+| 0 | 8 | ASCII `CTXASM01` |
+| 8 | 8 | Total bytes, including this header |
+| 16 | 8 | Token count N |
+| 24 | 8 | Payload bytes B, nonzero |
+| 32 | 32 | Domain, compared byte for byte |
+| 64 | 8 | Corruption check |
+| 72 | 8 | Reserved, must be zero |
+| 80 | 4N | Ordered token IDs |
+| 80 + 4N | B | Opaque engine state |
+
+The [digest](../src/record.inc) skips bytes 64–71. Start with `h = 0xcbf29ce484222325`. For each little-endian 64-bit word of the remaining stream, then each leftover byte, set `h = (h XOR value) * 0x100000001b3` modulo 2^64. This detects accidental damage; it does not authenticate the writer.
+
+All format 1 writers preserve this layout. A new incompatible layout needs a new magic. Unknown magic, nonzero reserved bits, invalid lengths, wrong domains and checksum failures cannot enter RAM. A new engine serialization or tokenizer needs a new domain even if the envelope stays at version 1. Keep separate directories for distinct domains. The [compatibility vector](../tests/test_format.py) came from commit `d82ed06` and covers both read and write directions.
 
 ## Peer transfers
 
