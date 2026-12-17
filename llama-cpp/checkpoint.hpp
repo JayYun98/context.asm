@@ -1,0 +1,30 @@
+#pragma once
+
+#include "context.h"
+#include "llama.h"
+
+// Single owner, decoder sequence 0, positions starting at zero.
+// The caller supplies a cache domain bound to this engine and model.
+namespace context_asm {
+
+enum class source { cold, ram, file, rejected };
+
+struct resume {
+    source from;
+    uint64_t tokens;
+    uint64_t bytes;
+};
+
+// Require an exclusively owned, single-sequence causal decoder. Check this
+// before splitting prefill; noncausal attention needs the entire prompt.
+bool supported(llama_context *ctx);
+
+// Clears the entire context, then restores at most count - 1 prompt tokens.
+// Process ids[result.tokens:count] to obtain fresh logits on every path.
+resume restore(llama_context *ctx, cc_cache *cache, const uint32_t *ids, uint64_t count);
+
+// Call immediately after processing exactly ids[0:count]. Returns bytes
+// admitted to RAM, or zero. Inspect cc_status separately for disk errors.
+uint64_t capture(llama_context *ctx, cc_cache *cache, const uint32_t *ids, uint64_t count);
+
+} // namespace context_asm

@@ -1,8 +1,6 @@
 import ctypes as C
 import os
 import socket
-import subprocess
-import sys
 import threading
 import tempfile
 from pathlib import Path
@@ -10,6 +8,7 @@ import random
 import struct
 import unittest
 from collections import OrderedDict
+from peer import deadline, transfer
 
 lib = C.CDLL("./build/libcontext.so")
 P, N = C.c_void_p, C.c_uint64
@@ -58,11 +57,6 @@ fetch = bind("fetch", C.c_long, P, N, P, N)
 serve = bind("serve", C.c_long, P, N)
 
 
-def deadline(sock):
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVTIMEO, struct.pack("ll", 3, 0))
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, struct.pack("ll", 3, 0))
-
-
 class Cache(unittest.TestCase):
     def test_tcp(self):
         c, fd, root = self.disk(slots=1, limit=2**21)
@@ -91,43 +85,11 @@ class Cache(unittest.TestCase):
         self.assertEqual(read(client, (7, 8, 9), 2**21), (2, value))
         self.assertEqual(read(other, (3,)), (0, b""))
 
-    def bridge(self, source, destination, ns, tokens):
-        # Preserve both inherited descriptors even when one starts at fd 3.
-        launch = """
-import os, sys
-s = os.dup(int(sys.argv[1]))
-os.dup2(s, 4, inheritable=True) if s != 4 else os.set_inheritable(4, True)
-d = os.open(sys.argv[2], os.O_DIRECTORY)
-os.dup2(d, 3, inheritable=True) if d != 3 else os.set_inheritable(3, True)
-os.execv('build/ctx-peer', ['ctx-peer', sys.argv[3]])
-"""
-        with socket.socket() as listener:
-            listener.bind(("127.0.0.1", 0))
-            listener.listen()
-            with socket.create_connection(listener.getsockname()) as conn:
-                peer, _ = listener.accept()
-                with peer:
-                    deadline(conn)
-                    deadline(peer)
-
-                    def start(sock, path, mode):
-                        fd = sock.fileno()
-                        return subprocess.Popen(
-                            [sys.executable, "-c", launch, str(fd), path, mode],
-                            pass_fds=(fd,), stdin=subprocess.PIPE)
-
-                    with start(peer, source, "serve") as server, start(conn, destination, "fetch") as client:
-                        server.stdin.write(ns)
-                        server.stdin.close()
-                        client.communicate(ns+ids(tokens), timeout=6)
-                        self.assertEqual(client.returncode, 0)
-                        self.assertEqual(server.wait(timeout=6), 0)
-
     def test_static_bridge(self):
         src, _, source = self.disk()
         dest, _, destination = self.disk()
         save(src, (3, 5), b"state")
-        self.bridge(source, destination, b"a"*32, (3, 5, 7))
+        transfer(source, destination, b"a"*32, ids((3, 5, 7)))
         self.assertEqual(read(dest, (3, 5, 7)), (2, b"state"))
         self.assertEqual(tier(dest), 2)
 
