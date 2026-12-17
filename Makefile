@@ -1,7 +1,10 @@
 NASM ?= nasm
 LD ?= ld
-.PHONY: all test
+.PHONY: all test demo
 all: build/context.o build/libcontext.so build/ctx-peer
+
+demo: build/libcontext.so
+	python3 -B examples/prefix.py
 
 build:
 	mkdir -p $@

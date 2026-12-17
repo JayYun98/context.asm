@@ -1,14 +1,70 @@
 # context.asm
 
-A Linux x86-64 checkpoint cache for inference engines. A saved prefix includes the state needed to continue at that exact position. For a hybrid model this can include recurrent state, convolution history and token metadata alongside attention KV.
+**context.asm** lets an inference engine reuse work across prompts. It saves the engine's state in RAM or on disk. When a new prompt starts with the same tokens, the engine can resume from the longest matching checkpoint.
 
-The core and peer executable are NASM with Linux syscalls. Link `build/context.o` directly or use the SysV [C ABI](context.h). Python is used for tests. The [llm.asm adapter](llm-asm/README.md) and [UEFI storage module](uefi/README.md) are optional. The implementation has its own record format. It does not speak MoRI, LMCache or Mooncake protocols.
+The cache is experimental. The core uses NASM and Linux x86-64 syscalls. A separate [CUDA runner](#run-a-model-larger-than-vram) shares GPU memory between model weights and the active KV cache.
 
-**Status:** experimental. The [native Qwen4 adapter](llm-asm/README.md) snapshots inference state and supports [asynchronous file reads](llm-asm/async.md). A separate [CUDA Q4 runner](q4/README.md) runs models larger than VRAM and lends GPU memory from the expert pool to the active KV cache.
+## Try the cache without a GPU
+
+On Linux x86-64, install GNU Make, NASM, GNU binutils, and Python 3.9 or later. Run the [demo](examples/prefix.py) from the repository root:
+
+```sh
+make -s demo
+```
+
+![Terminal output. The first request misses. A new suffix reuses four tokens from RAM. A fresh cache restores four from a file. Changing the fourth token causes a miss.](docs/prefix-demo.svg)
+
+The demo saves a sample checkpoint for `11 22 33 44` in a temporary directory. Change the fifth token and only one token needs processing. Open a fresh cache and the same checkpoint loads from disk.
+
+Change `44` to `99` and the first three tokens still match. The cache returns a miss because it has no saved state at token three.
+
+## How to use context.asm
+
+### Connect your inference engine
+
+Run `make` to build the core. Link `build/context.o` into your engine or load `build/libcontext.so` through the [C API](context.h). Your engine chooses what to save. A hybrid model can require attention keys and values (KV), recurrent state, and convolution history.
+
+1. Create a cache with `cc_create`. Use a distinct 32-byte domain for each model, tokenizer, state format, and engine configuration.
+2. For persistence, bind a private directory with `cc_bind`. Otherwise the cache uses RAM.
+3. Call `cc_match` with the next prompt's token IDs. Validate the returned state and resume at `hit.tokens`. On a miss, process the full prompt.
+4. At a reusable boundary, call `cc_put` with the exact prefix IDs and state. For file writes, check `cc_status` after a successful put.
+
+See the [C example and cache reference](docs/cache.md) for memory limits, file reads, and peer transfers.
+
+### Reuse Qwen4 prompts with llm.asm
+
+Place a clone of [llm.asm](https://github.com/alesha-pro/llm.asm) next to this repository. The installer reads the pinned commit and patches a disposable copy. Set `MODEL` and `PLE` to the Qwen4 GGUF and its matching PLE shard.
+
+```sh
+sh llm-asm/install.sh
+make build/context.o
+make -C llm-asm all
+python3 tests/gpu_parity.py llm-asm/build/ram/qwen35 "$MODEL" "$PLE" --gpu 0
+```
+
+The check sends prompts A, B, then A again on a supported NVIDIA GPU. Look for `cached=0` on the first two requests and a positive count on the third. The script compares the generated token pieces with a cold run.
+
+For your own client, use [the binary pipe interface](llm-asm/README.md) with `--serve-abi --no-mtp --context-cache` and temperature zero. The [disk build](llm-asm/README.md#optional-disk-build) also supports [prefetch during generation](llm-asm/async.md).
+
+### Run a model larger than VRAM
+
+Use `context-q4` for Qwen4 Ultra. It keeps a copy of every expert in pinned host RAM and places frequently used experts in VRAM. As the active KV cache grows, it can borrow GPU memory from the expert pool.
+
+[Build the CUDA runner](q4/README.md#build-and-use) with Strata v0.2.30. Set `ULTRA` to the `.strata` file and `PLE_Q8` to the matching PLE GGUF. Run the four included prompts on CUDA device 0:
+
+```sh
+build/q4/context-q4 --model "$ULTRA" --ple-gguf "$PLE_Q8" \
+	--prompts benchmarks/4090-p8/results/gate.csv --device 0 --gen 100 \
+	--kv int8 --max-ctx 131072 --chunk 1024 --vram-reserve 1536
+```
+
+In the [recorded output](benchmarks/4090-p8/results/gate-int8-context-q4.log), `experts gpu=7195 host=3045` means 7,195 experts started in VRAM and 3,045 stayed in host RAM only. Each `row` prints the request index, input length, prefill seconds, decode tokens per second, total seconds, and generated token IDs.
+
+To supply your own prompts, put one sequence of comma-separated token IDs on each line of the CSV. Omit spaces.
 
 ## RTX 4090 benchmark: context.asm vs Strata
 
-Qwen4-35B-A3B Ultra's main weights alone occupy **26.15 GiB** on disk, more than the **23.99 GiB** of VRAM available on the test card. Both builds used the [same generation loop](q4/runner.cpp) and Strata v0.2.30 CUDA kernels. We compared the [context.asm expert pool](q4/pool.cpp) with Strata's `ElasticExperts`, with prefix reuse disabled.
+The Qwen4-35B-A3B Ultra weights alone occupied **26.15 GiB** on disk. The test card had **23.99 GiB** of VRAM. Both builds used the [same generation loop](q4/runner.cpp) and Strata v0.2.30 CUDA kernels. We switched between the [context.asm expert pool](q4/pool.cpp) and Strata's `ElasticExperts`. Prefix reuse was off in both builds.
 
 | KV format | Input tokens | context.asm (tok/s) | Strata (tok/s) | Decode rate change |
 |---|---:|---:|---:|---:|
@@ -19,63 +75,22 @@ Qwen4-35B-A3B Ultra's main weights alone occupy **26.15 GiB** on disk, more than
 | FP16 | 4,075 | 122.17 | 107.17 | +14.00% |
 | FP16 | 16,075 | 102.07 | 98.56 | +3.56% |
 
-Each row shows the median of five runs after warmup. Each request generated 100 greedy tokens; decode timing covered the 99 tokens after the first. **All 4,000 paired token IDs matched** across validation and timed runs. Each pair ran sequentially on the same RTX 4090. Restarting the instance changed the physical card between KV formats.
+Each row shows the median of five runs after warmup. Each request generated 100 greedy tokens. Decode timing covered the 99 tokens after the first. **All 4,000 paired token IDs matched** across validation and timed runs.
 
-See the [full report](benchmarks/4090-p8/REPORT.md) for prefill times, ranges and reproduction steps. To recalculate the table from the [saved logs](benchmarks/4090-p8/results), run `python3 benchmarks/4090-p8/summarize.py` without a GPU.
+Each pair ran sequentially on the same RTX 4090. The instance restarted between KV formats and received a different card. See the [full report](benchmarks/4090-p8/REPORT.md) for run order, ranges, prefill times, and reproduction steps.
 
-## Run
-
-On Linux x86-64, install NASM, GNU binutils, make and Python 3.9+.
+Recalculate the results from the [saved logs](benchmarks/4090-p8/results) without a GPU:
 
 ```sh
-make test
+python3 benchmarks/4090-p8/summarize.py
 ```
 
-This exercises eviction, prefix matching, damaged records, file replacement, readahead and transfer between two static executables over loopback TCP. To build and test the optional engine, supply a local clone of [llm.asm](https://github.com/alesha-pro/llm.asm) containing the pinned commit. The installer uses Git, tar and patch. It writes only to the ignored build directory.
+## Run the tests
 
-```sh
-sh llm-asm/install.sh /path/to/llm.asm
-make integration
-make -C uefi test
-```
+| Command | What it checks |
+|---|---|
+| `make test` | Cache lookups, eviction, damaged records, asynchronous reads, expert placement, and loopback TCP |
+| `make integration` | The [llm.asm adapter](llm-asm/README.md) after installation, with simulated GPU transfers |
+| `make -C uefi test` | [Checkpoint storage before boot](uefi/README.md) in QEMU with OVMF and mtools |
 
-The firmware test additionally requires QEMU, OVMF and mtools. It creates disposable disk images. The integration target builds an isolated disk fixture with a fixed test namespace. Never reuse its binary for real models.
-
-## Using the core
-
-```c
-#include "context.h"
-
-/* domain is a 32-byte digest of immutable model, codec, engine settings
-   and trust domain. Each caller supplies its own valid buffers. */
-cc_cache *cache = cc_create(2, 128ULL << 20, domain);
-if (cache) {
-    cc_bind(cache, private_dir_fd, 8); /* optional write-through files */
-    if (cc_put(cache, tokens, prefix_len, state, state_bytes)) {
-        /* cc_status(cache) < 0 means RAM only or uncertain durability. */
-        cc_result hit = cc_match(cache, next_tokens, next_len, output, capacity);
-        if (hit.tokens) {
-            /* Validate the engine payload before using it. Resume at hit.tokens. */
-        }
-    }
-    cc_destroy(cache);
-}
-```
-
-- One owner at a time, including scratch buffers. A cache holds 1–1024 slots. Each record is 85 bytes to 2,147,479,552 bytes. The arena reserves one additional record, metadata and 4 MiB for peer token IDs. Anonymous pages are faulted in on demand. Limit actual memory use according to the host.
-- A key is a domain plus 1–1,048,576 exact u32 token IDs. The domain must change when model content, tokenizer, PLE shard, position convention, layer layout, precision, engine behavior or trust boundary changes. Reusing a domain across incompatible states can produce wrong inference.
-- `cc_put` copies a nonempty payload and returns one on RAM admission. It replaces an identical key or the least recently used RAM slot. `cc_match` returns the longest whole saved prefix, never a partial recurrent state. Zero tokens means no usable result, including insufficient output space. `cc_tier` after match/export is 0 for miss, 1 for RAM or 2 for file admission. The engine decides whether to leave a final token uncached.
-- `cc_bind` accepts a borrowed directory descriptor and 1–1024 slots. Use a private, dedicated local directory per domain, a stable slot count and a single writer. Keep the descriptor open until detach (zero slots) or destruction. Successful puts write through synchronously via a temporary file, file fsync, rename and directory fsync. A crash may leave a temporary file. Check `cc_status` after an admitted put. A negative result is a Linux error; RAM admission stands. Disk slots use linear probing and replace the hash slot when full. Lookups scan headers and IDs, then validate the best candidate before promotion. A damaged candidate falls back to the RAM result or a miss.
-- `cc_prefetch` submits a Linux readahead hint for a better file candidate. `cc_schedule` consumes spans in caller order up to a successful hint budget. Header lookup is synchronous. A successful hint does not guarantee residency or latency improvement.
-- `cc_submit` starts a verified file read in a forked worker. `cc_complete` polls or waits, then admits the verified record in the parent. Keep the default SIGCHLD handling and leave this PID to the cache. See [lifetime and invalidation](llm-asm/async.md#native-calls).
-- `cc_export` returns a complete record instead of its payload. `cc_import` validates a complete record and admits it to RAM only. Use `cc_flush` with the exact resident key to persist it (zero on success). The little-endian format is `CTXASM01`, total bytes, token count, payload bytes, 32 domain bytes, digest, reserved zero, u32 IDs, then payload. All scalar header numbers are u64. The [digest](src/record.inc) detects corruption; it is not authentication.
-
-## Peer transport
-
-Use only trusted data and a protected connection. The caller owns peer identity, transport security, deadlines and connection setup. Each connected blocking stream carries one query. The client sends `CTXGET01`, u64 token count, 32 domain bytes and u32 IDs. The server replies with a record or eight zero bytes. `cc_serve` returns 1 on hit. `cc_fetch` validates the returned prefix and admits it to local RAM, returning the prefix length. Both return 0 on miss and -1 on protocol or transport failure.
-
-The static `build/ctx-peer` bridges directories using eight file slots and the core record limit (0x7ffff000 bytes). Each process reserves about 4 GiB of virtual memory for a slot and scratch space; actual usage depends on record size. Inherit a dedicated directory on fd 3 and a connected stream on fd 4. Write the binary domain to stdin and close it. For `fetch` and `prefetch`, append little-endian u32 IDs before closing. `serve` answers once, `fetch` also persists the result, and `prefetch` needs only fd 3. Exit 0 means success, 1 miss, 2 error. See [the two-process test](tests/test_context.py) and [engine migration test](tests/test_pipeline.py).
-
-## Scope
-
-The snapshot store does not change the model context limit. Active attention in the llm.asm adapter still uses its normal GPU allocation. The implementation has no RDMA, distributed directory, concurrent mutation of a shared arena, transparent OS paging or post-boot NVMe driver. The upstream MIT notice for the adapter patch is in [LICENSE.upstream](llm-asm/LICENSE.upstream).
+Use the disk fixture from `make integration` only for tests. For real models, [build with a private cache domain](llm-asm/README.md#optional-disk-build).

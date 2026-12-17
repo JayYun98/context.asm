@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="772" height="260" viewBox="0 0 772 260" role="img" aria-labelledby="title desc">
+  <title id="title">Running make -s demo</title>
+  <desc id="desc">The first request misses. A new suffix reuses four tokens from RAM. A fresh cache finds the same four tokens in a file. A prefix with 99 instead of 44 misses.</desc>
+  <rect width="772" height="260" rx="12" fill="#16191d"/>
+  <path d="M34 64H738" stroke="#353a40"/>
+  <g font-family="ui-monospace, SFMono-Regular, Consolas, Liberation Mono, monospace" font-size="22" fill="#edf0f3">
+    <text x="34" y="42"><tspan fill="#72dfb4">$</tspan> make -s demo</text>
+    <text y="99" fill="#a6b3c1">
+      <tspan x="34">Request</tspan>
+      <tspan x="246">Token IDs</tspan>
+      <tspan x="471">Source</tspan>
+      <tspan x="656" text-anchor="end">Reused</tspan>
+      <tspan x="736" text-anchor="end">Left</tspan>
+    </text>
+    <text y="135">
+      <tspan x="34">First request</tspan>
+      <tspan x="246">11 22 33 44 55</tspan>
+      <tspan x="471">miss</tspan>
+      <tspan x="656" text-anchor="end">0</tspan>
+      <tspan x="736" text-anchor="end">5</tspan>
+    </text>
+    <text y="167">
+      <tspan x="34">New suffix</tspan>
+      <tspan x="246"><tspan fill="#72dfb4">11 22 33 44</tspan> 66</tspan>
+      <tspan x="471" fill="#72dfb4">RAM</tspan>
+      <tspan x="656" text-anchor="end" fill="#72dfb4">4</tspan>
+      <tspan x="736" text-anchor="end">1</tspan>
+    </text>
+    <text y="199">
+      <tspan x="34">Fresh cache</tspan>
+      <tspan x="246"><tspan fill="#72dfb4">11 22 33 44</tspan> 66</tspan>
+      <tspan x="471" fill="#72dfb4">file</tspan>
+      <tspan x="656" text-anchor="end" fill="#72dfb4">4</tspan>
+      <tspan x="736" text-anchor="end">1</tspan>
+    </text>
+    <text y="231">
+      <tspan x="34">Changed prefix</tspan>
+      <tspan x="246">11 22 33 <tspan fill="#f6bc73">99</tspan> 66</tspan>
+      <tspan x="471">miss</tspan>
+      <tspan x="656" text-anchor="end">0</tspan>
+      <tspan x="736" text-anchor="end">5</tspan>
+    </text>
+  </g>
+</svg>
