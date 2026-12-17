@@ -1,0 +1,66 @@
+mkdir -p build
+nasm -I src/ -Wall -Werror -f elf64 src/context.asm -o build/context.o
+ld -shared -Bsymbolic -z defs -z noexecstack -o build/libcontext.so build/context.o
+nasm -I src/ -Wall -Werror -f elf64 src/bridge.asm -o build/bridge.o
+ld -static -nostdlib -z noexecstack -o build/ctx-peer build/bridge.o build/context.o
+nasm -Wall -Werror -f elf64 src/experts.asm -o build/experts.o
+ld -shared -z defs -z noexecstack -o build/libexperts.so build/experts.o
+python3 -B tests/test_context.py -v
+test_bad_peer (__main__.Cache.test_bad_peer) ... ok
+test_disk_fallback (__main__.Cache.test_disk_fallback) ... ok
+test_lru_and_atomic_failures (__main__.Cache.test_lru_and_atomic_failures) ... ok
+test_probing_long_keys (__main__.Cache.test_probing_long_keys) ... ok
+test_record_validation (__main__.Cache.test_record_validation) ... ok
+test_reference (__main__.Cache.test_reference) ... ok
+test_replace_and_collision (__main__.Cache.test_replace_and_collision) ... ok
+test_restart_and_schedule (__main__.Cache.test_restart_and_schedule) ... ok
+test_static_bridge (__main__.Cache.test_static_bridge) ... ok
+test_tcp (__main__.Cache.test_tcp) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 0.132s
+
+OK
+python3 -B tests/test_async.py -v
+test_completed_read_survives_unlink (__main__.Async.test_completed_read_survives_unlink) ... ok
+test_detach_and_destroy (__main__.Async.test_detach_and_destroy) ... ok
+test_newer_install_wins (__main__.Async.test_newer_install_wins) ... ok
+test_validation_and_retry (__main__.Async.test_validation_and_retry) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.018s
+
+OK
+python3 -B tests/test_experts.py -v
+test_loan_and_repeated_promotions (__main__.ExpertPolicy.test_loan_and_repeated_promotions) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 0.002s
+
+OK
+make -s -C llm-asm test all test-scheduler
+ABI OK: >128 MiB, allocation failure, A/B/A, whole checkpoints, suffix, FP16/32, sampling, bypasses
+scheduler OK: disk prefill, interleaved decode, cancellation, partial miss
+make -s -C llm-asm test-disk
+ABI OK: >128 MiB, allocation failure, A/B/A, whole checkpoints, suffix, FP16/32, sampling, bypasses
+FD 3 OK: restart restore, changed chunk size and truncated record fallback
+python3 -B tests/test_async_abi.py -v
+test_bad_record_and_disabled (__main__.Prefetch.test_bad_record_and_disabled) ... ok
+test_begin_joins_and_rechecks_tokens (__main__.Prefetch.test_begin_joins_and_rechecks_tokens) ... ok
+test_interleaved_decode_and_large_restore (__main__.Prefetch.test_interleaved_decode_and_large_restore) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 1.003s
+
+OK
+python3 -B tests/test_pipeline.py -v
+test_large_checkpoint (__main__.Pipeline.test_large_checkpoint) ... ok
+test_switch_and_migrate (__main__.Pipeline.test_switch_and_migrate) ... ok
+
+----------------------------------------------------------------------
+Ran 2 tests in 1.370s
+
+OK
+prompt=9 cached=0 pieces=1 sha256=c885143f7174f3f57a58eaa5b4d0a813f60abf6bdbb5094978d01d2785564f59
+prompt=9 cached=0 pieces=1 sha256=3dc034612b3d5934bf333ed7068c70dbef973c7d33e5b6c18a41c27243ec3787
+prompt=9 cached=8 pieces=1 sha256=c885143f7174f3f57a58eaa5b4d0a813f60abf6bdbb5094978d01d2785564f59

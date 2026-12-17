@@ -48,6 +48,8 @@ For your own client, use [the binary pipe interface](llm-asm/README.md) with `--
 
 ### Run a model larger than VRAM
 
+The [experimental DeepSeek 4.1 driver](ds41/README.md) adds SSD expert paging and persistent prefix checkpoints. The [1214 verification record](benchmarks/4090-ds41/REPORT.md) covers builds and I/O tests. Full-model speed and token parity are still unmeasured.
+
 Use `context-q4` for Qwen4 Ultra. It keeps a copy of every expert in pinned host RAM and places frequently used experts in VRAM. As the active KV cache grows, it can borrow GPU memory from the expert pool.
 
 [Build the CUDA runner](q4/README.md#build-and-use) with Strata v0.2.30. Set `ULTRA` to the `.strata` file and `PLE_Q8` to the matching PLE GGUF. Run the four included prompts on CUDA device 0:
