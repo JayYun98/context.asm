@@ -1,10 +1,42 @@
 # context.asm
 
-**context.asm** lets an inference engine reuse work across prompts. It saves the engine's state in RAM or on disk. When a new prompt starts with the same tokens, the engine can resume from the longest matching checkpoint.
+**A daemonless, zero-dependency checkpoint library for LLM inference on Linux x86-64.**
 
-The cache is experimental. The core uses NASM and Linux x86-64 syscalls. A separate [CUDA runner](#run-a-model-larger-than-vram) shares GPU memory between model weights and the active KV cache.
+Link the NASM core into an engine. Give it token IDs and the state needed to resume at that boundary. It finds the longest complete checkpoint in RAM or on disk, even after a restart. You can also send a checkpoint over a connected socket.
 
-## Try the cache without a GPU
+The engine defines the state. A Transformer might save keys and values. A recurrent model needs a different set of tensors. Both work with the same [C ABI and file format](docs/cache.md). The optional engine adapters have their own build requirements.
+
+## Resume real prompts on CPU
+
+First [build the llama.cpp adapter and fetch Stories15M](llama-cpp/README.md). Run one prompt twice in separate processes. A fresh cache saves the prefix on the first run. The second restores it and evaluates the last prompt token to get fresh logits.
+
+```sh
+prompt='Once upon a time, a little girl named Lily had a big red ball.'
+echo "$prompt" | build/ctx-llama build/stories.gguf build/my-cache 12
+echo "$prompt" | build/ctx-llama build/stories.gguf build/my-cache 12
+```
+
+[Run A → B → A](llama-cpp/README.md) · [Review raw IDs and reproduce the measurements](benchmarks/cpu-v1/REPORT.md)
+
+| Model | Prefix reused | Cache off | RAM | File | File after restart |
+|---|---:|---:|---:|---:|---:|
+| Stories15M Q8_0 · attention | 141 / 142 | 82.762 ms | 2.021 ms | 3.239 ms | 17.377 ms |
+| Mamba 130M F16 · recurrent | 134 / 135 | 897.205 ms | 12.324 ms | 12.734 ms | 26.530 ms |
+
+Median time to first token over five requests per column on a single CPU thread under x86-64 translation on Apple silicon. Timing starts after model load and tokenization. File reads can hit the OS page cache. Across the two recorded runs, **all 2,432 generated IDs from 38 restored requests matched** the uncached outputs. Separate tests cover changed suffixes, loopback TCP migration and cold recovery from invalid state.
+
+## Where context.asm fits
+
+| Project | When to use it |
+|---|---|
+| **context.asm** | Embed checkpoint reuse in a Linux x86-64 engine. Save an opaque, complete prefix state and verify the same generated IDs after restart. The core links without libc. |
+| [LMCache](https://github.com/LMCache/LMCache) | Integrate tiered KV reuse across CPU memory, local storage and remote backends in a serving stack. |
+| [Mooncake](https://github.com/kvcache-ai/Mooncake) | Share a distributed KV store and use the Transfer Engine to move data between serving instances. |
+| [ROCm/MoRI](https://github.com/ROCm/mori) | Use MoRI-IO for transport and [UMBP](https://github.com/ROCm/mori/blob/main/src/umbp/doc/design-master-control-plane.md) for managed memory pools and SSD staging on the AMD stack. |
+
+These are integration choices, not head-to-head benchmarks. The context.asm core uses a bounded slot scan, local files and caller-connected sockets. It has no distributed directory, RDMA backend or automatic GPU paging. It reuses work across requests within the model's context limit. The optional [CUDA runners](#run-a-model-larger-than-vram) manage model weights separately.
+
+## Try the cache without a model
 
 On Linux x86-64, install GNU Make, NASM, GNU binutils, and Python 3.9 or later. Run the [demo](examples/prefix.py) from the repository root:
 
@@ -22,12 +54,12 @@ Change `44` to `99` and the first three tokens still match. The cache returns a 
 
 ### Connect your inference engine
 
-Run `make` to build the core. Link `build/context.o` into your engine or load `build/libcontext.so` through the [C API](context.h). Your engine chooses what to save. A hybrid model can require attention keys and values (KV), recurrent state, and convolution history.
+Run `make` to build the core. Link `build/libcontext.a` or use `build/libcontext.so.1` through the [C API](context.h). Install with `make install PREFIX=/usr/local`. A hybrid model can require attention keys and values (KV), recurrent state, and convolution history.
 
 1. Create a cache with `cc_create`. Use a distinct 32-byte domain for each model, tokenizer, state format, and engine configuration.
 2. For persistence, bind a private directory with `cc_bind`. Otherwise the cache uses RAM.
-3. Call `cc_match` with the next prompt's token IDs. Validate the returned state and resume at `hit.tokens`. On a miss, process the full prompt.
-4. At a reusable boundary, call `cc_put` with the exact prefix IDs and state. For file writes, check `cc_status` after a successful put.
+3. Call `cc_borrow` to read a validated view or `cc_match` to copy the state. Check the engine payload and resume at `hit.tokens`. On a miss, process the full prompt.
+4. At a reusable boundary, call `cc_capture` to serialize into scratch or `cc_put` to store existing bytes. For file writes, check `cc_status` after admission.
 
 See the [C example and cache reference](docs/cache.md) for memory limits, file reads, and peer transfers.
 
@@ -92,7 +124,11 @@ python3 benchmarks/4090-p8/summarize.py
 | Command | What it checks |
 |---|---|
 | `make test` | Cache lookups, eviction, damaged records, asynchronous reads, expert placement, and loopback TCP |
+| `make test-abi` | C11 consumer, ELF dependencies, v1 symbols and a saved record from `d82ed06` |
+| `make -C llama-cpp test MODEL=../build/stories.gguf` | CPU generation, prefix validation, process restart, suffix reuse, rejected state and TCP migration |
+| `python3 benchmarks/cpu-v1/summarize.py` | Recheck saved token IDs and TTFT without an engine or model |
 | `make integration` | The [llm.asm adapter](llm-asm/README.md) after installation, with simulated GPU transfers |
+| `make -C llm-asm test-replay` | Replay the original and corrected Qwen4 GPU ID logs without a GPU |
 | `make -C uefi test` | [Checkpoint storage before boot](uefi/README.md) in QEMU with OVMF and mtools |
 
 Use the disk fixture from `make integration` only for tests. For real models, [build with a private cache domain](llm-asm/README.md#optional-disk-build).
