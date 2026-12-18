@@ -28,6 +28,12 @@ settings::settings(int argc, char **argv) : model(argv[1]), path(argv[2]) {
     for (int i = 3; i < argc; ++i) {
         const string flag = argv[i];
         if (flag == "--paged") paged = true;
+        else if (flag == "--boundary") {
+            if (++i == argc) throw runtime_error("missing --boundary value");
+            boundary = argv[i];
+            if (boundary != "auto" && boundary != "prompt" && boundary != "chunk32")
+                throw runtime_error("--boundary must be auto, prompt or chunk32");
+        }
         else if (flag == "--lookahead") lookahead = true;
         else if (flag == "--stats") stats = true;
         else if (flag.compare(0, 2, "--") == 0) {
@@ -104,9 +110,15 @@ void store::open_dir(const std::array<uint8_t, 32> &domain) {
     }
 }
 
+size_t store::target(size_t count) const {
+    if (args.boundary == "prompt" || !count) return count;
+    if (args.boundary == "chunk32") return (count - 1) / 32 * 32;
+    return count - 1;
+}
+
 void store::submit(const uint32_t *ids, size_t count) {
-    if (count < 2 || !args.lookahead) return;
-    pending = cc_submit(cache, ids, count - 1);
+    if (!args.lookahead || !target(count)) return;
+    pending = cc_submit(cache, ids, target(count));
     if (!pending && args.options.io == CC_IO_RING) {
         cc_metrics m{};
         if (!cc_metrics_read(cache, &m) && m.ring_error)

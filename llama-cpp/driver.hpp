@@ -9,6 +9,7 @@ struct settings {
     const char *model, *path, *scope = "default";
     int steps = 32;
     bool paged = false, lookahead = false, stats = false;
+    std::string boundary = "auto";
     cc_options options{8, 128ull << 20, 65536, 64ull << 20, 512ull << 20, CC_IO_AUTO};
 
     settings(int argc, char **argv);
@@ -30,6 +31,7 @@ struct store {
     ~store();
 
     void open_dir(const std::array<uint8_t, 32> &domain);
+    size_t target(size_t count) const;
     void submit(const uint32_t *ids, size_t count);
     void poll(bool wait);
     void report(nlohmann::json &row);

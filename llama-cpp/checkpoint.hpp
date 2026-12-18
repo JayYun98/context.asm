@@ -2,6 +2,7 @@
 
 #include "context.h"
 #include "llama.h"
+#include <vector>
 
 // Single owner, decoder sequence 0, positions starting at zero.
 // The caller supplies a cache domain bound to this engine and model.
@@ -26,5 +27,11 @@ resume restore(llama_context *ctx, cc_cache *cache, const uint32_t *ids, uint64_
 // Call immediately after processing exactly ids[0:count]. Returns bytes
 // admitted, or zero. Inspect cc_status separately for disk errors.
 uint64_t capture(llama_context *ctx, cc_cache *cache, const uint32_t *ids, uint64_t count);
+
+// Exact prompts have their own domain. Store the final unsampled logits
+// together with the state so restoring never changes the prefill shape.
+resume restore_prompt(llama_context *ctx, cc_cache *cache, const uint32_t *ids,
+                      uint64_t count, std::vector<float> &scores);
+uint64_t capture_prompt(llama_context *ctx, cc_cache *cache, const uint32_t *ids, uint64_t count);
 
 } // namespace context_asm

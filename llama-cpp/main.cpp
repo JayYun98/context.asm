@@ -29,13 +29,18 @@ using std::runtime_error;
 
 // The reference driver fixes all execution options. Bump this recipe when
 // changing them. The model bytes include its tokenizer. Use immutable files.
-static std::array<uint8_t, 32> domain(const char *path, const char *scope) {
+static std::array<uint8_t, 32> domain(const char *path, const char *scope,
+                                     const std::string &boundary) {
     static constexpr char profile[] =
         "ctx-llama/1;seq0;cpu;ctx512;batch512;threads1;kv=f16;greedy;" ENGINE_HASH;
     static_assert(sizeof(ENGINE_HASH) == 65);
     sha256_t hash;
     sha256_init(&hash);
     sha256_update(&hash, reinterpret_cast<const uint8_t *>(profile), sizeof profile);
+    if (boundary != "suffix") {
+        const auto *s = reinterpret_cast<const uint8_t *>(boundary.c_str());
+        sha256_update(&hash, s, boundary.size() + 1);
+    }
     sha256_update(&hash, reinterpret_cast<const uint8_t *>(scope), std::strlen(scope) + 1);
     std::ifstream model(path, std::ios::binary);
     std::array<char, 65536> block;
@@ -90,20 +95,32 @@ static json run(llama_context *ctx, llama_batch_ext *batch, store &storage,
     cc_cache *cache = storage.cache;
     const int steps = storage.args.steps;
     const int n = int(input.size());
+    const int target = int(storage.target(n));
+    const bool exact = storage.args.boundary == "prompt";
+    std::vector<float> scores;
     const int64_t begin = llama_time_us();
     const bool waiting = storage.pending;
     storage.poll(true);
     const int64_t prefetched = storage.prefetched;
     storage.prefetched = 0;
     const int64_t wait = waiting ? llama_time_us() - begin : 0;
-    const auto hit = context_asm::restore(ctx, cache, input.data(), n);
+    const auto hit = exact ? context_asm::restore_prompt(ctx, cache, input.data(), n, scores)
+                           : context_asm::restore(ctx, cache, input.data(), target + 1);
     const int64_t lookup = llama_time_us() - begin;
     uint64_t saved = 0;
     int64_t disk = 0, capture_us = 0;
     if (!cache) {
         process(ctx, batch, input.data(), 0, n, true); // independent unsplit baseline
+    } else if (exact) {
+        if (!hit.tokens) {
+            process(ctx, batch, input.data(), 0, n, true);
+            const auto save_start = llama_time_us();
+            saved = context_asm::capture_prompt(ctx, cache, input.data(), n);
+            capture_us = llama_time_us() - save_start;
+            disk = cc_status(cache);
+        }
     } else {
-        const int prefix = n - 1;
+        const int prefix = target;
         if (int(hit.tokens) < prefix) {
             process(ctx, batch, input.data() + hit.tokens, hit.tokens, prefix - hit.tokens, false);
             const auto save_start = llama_time_us();
@@ -111,7 +128,7 @@ static json run(llama_context *ctx, llama_batch_ext *batch, store &storage,
             capture_us = llama_time_us() - save_start;
             disk = cc_status(cache);
         }
-        process(ctx, batch, &input.back(), prefix, 1, true);
+        process(ctx, batch, input.data() + prefix, prefix, n - prefix, true);
     }
 
     const auto submit_start = llama_time_us();
@@ -120,7 +137,7 @@ static json run(llama_context *ctx, llama_batch_ext *batch, store &storage,
     std::vector<llama_token> generated;
     int64_t first = 0;
     for (int i = 0; i < steps; ++i) {
-        const auto *logits = llama_get_logits_ith(ctx, -1);
+        const auto *logits = i == 0 && !scores.empty() ? scores.data() : llama_get_logits_ith(ctx, -1);
         if (!logits) throw runtime_error("no logits");
         const auto *best = std::max_element(logits, logits + llama_vocab_n_tokens(vocab));
         if (!std::isfinite(*best)) throw runtime_error("invalid logits");
@@ -135,7 +152,8 @@ static json run(llama_context *ctx, llama_batch_ext *batch, store &storage,
     const char *tier = !cache ? "off" : hit.from == source::file ? "file" :
                        hit.from == source::mixed ? "mixed" : hit.from == source::device ? "device" :
                        hit.from == source::ram ? "ram" : hit.from == source::rejected ? "rejected" : "cold";
-    return {{"source", tier}, {"prompt_tokens", n}, {"reused", hit.tokens},
+    return {{"source", tier}, {"boundary", storage.args.boundary}, {"target", target},
+            {"prompt_tokens", n}, {"reused", hit.tokens},
             {"prefill_tokens", n - hit.tokens}, {"restored_bytes", hit.bytes},
             {"saved_bytes", saved}, {"disk_status", disk}, {"lookup_us", lookup},
             {"capture_us", capture_us}, {"prefetched", prefetched}, {"wait_us", wait},
@@ -150,17 +168,20 @@ static void generate(int argc, char **argv) {
                              "LLAMA_KV_ROWS_DISABLE", "LLAMA_ATTN_ROT_DISABLE"}) {
         if (std::getenv(flag)) throw runtime_error(std::string("unset ") + flag + " for the fixed CPU profile");
     }
-    const settings config(argc, argv);
+    settings config(argc, argv);
     auto mp = llama_model_default_params();
     mp.n_gpu_layers = 0;
     llama_model_ptr model(llama_model_load_from_file(argv[1], mp));
     if (!model) throw runtime_error("failed to load GGUF");
+    if (config.boundary == "auto")
+        config.boundary = llama_model_is_hybrid(model.get()) ? "prompt" : "suffix";
     char shards[16];
     if (llama_model_meta_val_str(model.get(), "split.count", shards, sizeof shards) >= 0 &&
         std::strcmp(shards, "1")) throw runtime_error("use a single-file model");
 
     auto cp = llama_context_default_params();
     cp.n_ctx = cp.n_batch = cp.n_ubatch = 512;
+    if (config.boundary == "chunk32") cp.n_ubatch = 32;
     cp.n_threads = cp.n_threads_batch = 1;
     cp.n_outputs_max = 1;
     cp.offload_kqv = cp.op_offload = false;
@@ -169,7 +190,8 @@ static void generate(int argc, char **argv) {
     llama_batch_ext_ptr batch(llama_batch_ext_init(ctx.get()));
     if (!batch) throw runtime_error("batch allocation failed");
     store storage(config);
-    if (std::strcmp(config.path, "-")) storage.open_dir(domain(config.model, config.scope));
+    if (std::strcmp(config.path, "-"))
+        storage.open_dir(domain(config.model, config.scope, config.boundary));
     const auto *vocab = llama_model_get_vocab(model.get());
     const int limit = int(llama_n_ctx_seq(ctx.get())) - config.steps + 1;
     std::string prompt;
@@ -191,6 +213,7 @@ int main(int argc, char **argv) {
         std::cerr << "usage: ctx-llama MODEL.gguf CACHE_DIR|- [TOKENS] [NAMESPACE]\n"
                      "          [--paged] [--ram-bytes N] [--storage-bytes N] [--page-bytes N]\n"
                      "          [--record-limit N] [--slots N] [--stats] [--lookahead] [--io auto|worker|ring]\n"
+                     "          [--boundary auto|prompt|chunk32]\n"
                      "One text prompt per line. Use - to disable caching. Lookahead needs a finite batch.\n";
         return argc == 2 && !std::strcmp(argv[1], "--help") ? 0 : 2;
     }
