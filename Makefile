@@ -52,6 +52,7 @@ paged: build/libcontext-paged.a build/libcontext-paged.so
 
 test-python: paged
 	PYTHONPATH=bindings/python python3 -B tests/test_bindings.py -v
+	PYTHONPATH=bindings/python python3 -B tests/test_admin.py -v
 
 test-ring: build/paged-io.o
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -I. tests/test_paged_io.c $< -o build/test-ring

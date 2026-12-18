@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""A local checkpoint inspector. All quantities on the CLI are bytes."""
+import argparse
+import json
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bindings/python"))
+from ctx_admin import Config, migrate, scan
+
+
+def parser():
+    root = argparse.ArgumentParser(prog="ctx", description="Inspect context.asm checkpoints offline")
+    commands = root.add_subparsers(dest="command", required=True)
+    for name, help_text in [("inspect", "list keys and capacity; paged payloads stay on disk"),
+                            ("verify", "validate every key and payload"),
+                            ("migrate", "copy to a new store and compare every v1 record")]:
+        sub = commands.add_parser(name, help=help_text, description=help_text)
+        sub.add_argument("source", type=Path, help="v1 file or offline checkpoint directory")
+        sub.add_argument("--json", action="store_true", help="machine-readable report")
+        if name != "migrate":
+            sub.add_argument("--ids", action="store_true", help="include raw prompt token IDs")
+        else:
+            sub.add_argument("destination", type=Path, help="new directory (must not exist)")
+            sub.add_argument("--to", required=True, choices=("v1", "paged"))
+            sub.add_argument("--slots", type=int, default=Config.slots)
+            sub.add_argument("--page-bytes", type=int, default=Config.page_bytes)
+            sub.add_argument("--record-limit", type=int, default=Config.record_limit)
+            sub.add_argument("--storage-bytes", type=int, default=Config.storage_bytes)
+    return root
+
+
+def report(result):
+    items = result["entries"]
+    print(f"{result['format']}    {len(items)} checkpoints    {result['logical_bytes']:,} payload bytes")
+    print("Domain     " + result["domain"])
+    if "unique_pages" in result:
+        print(f"Pages      {result['unique_pages']:,} unique / {result['references']:,} references"
+              f"    generation {result['generation']}")
+        print(f"Storage    {result['storage_bytes']:,} / {result['storage_limit']:,} bytes")
+    print("\n  Key     Tokens         Bytes   " + ("Record SHA-256" if result["verified"] else ""))
+    for e in items:
+        print(f"{e['index']:5} {e['tokens']:10,} {e['bytes']:13,}   {e.get('sha256', '')[:16]}".rstrip())
+        if "ids" in e:
+            print("      " + " ".join(map(str, e["ids"])))
+    if result["verified"]:
+        print("\nVerified all checkpoints")
+    if "destination" in result:
+        print(f"Saved to {result['destination']}")
+
+
+def main():
+    args = parser().parse_args()
+    try:
+        if args.command == "migrate":
+            result = migrate(args.source, args.destination, args.to,
+                             slots=args.slots, page_bytes=args.page_bytes,
+                             record_limit=args.record_limit, storage_bytes=args.storage_bytes)
+        else:
+            result = scan(args.source, verify=args.command == "verify", include_ids=args.ids)
+        if args.json:
+            print(json.dumps(result))
+        else:
+            report(result)
+    except BlockingIOError:
+        sys.exit("ctx: cache is busy; close its writer before offline inspection")
+    except (OSError, ValueError, MemoryError) as err:
+        sys.exit(f"ctx: {err}")
+
+
+if __name__ == "__main__":
+    main()
