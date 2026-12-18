@@ -53,6 +53,7 @@ build/libcontext-paged.so: build/libcontext-paged.so.1
 paged: build/libcontext-paged.a build/libcontext-paged.so
 
 test-python: paged
+	PYTHONPATH=bindings/python python3 -B tests/test_paged_format.py -v
 	PYTHONPATH=bindings/python python3 -B tests/test_bindings.py -v
 	PYTHONPATH=bindings/python python3 -B tests/test_admin.py -v
 	PYTHONPATH=bindings/python python3 -B tests/test_top.py -v
