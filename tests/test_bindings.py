@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import errno
 from pathlib import Path
+import random
 import socket
 import struct
 import tempfile
@@ -93,6 +94,41 @@ class PythonClient(unittest.TestCase):
                 dest.fork(KEY, [9], 4, [(3, b"!")])
             with Cache.inspect(folder) as view:
                 self.assertEqual(view.match([9]).payload, b"new!")
+
+    def test_branch_pressure(self):
+        rng = random.Random(1103)
+        page = CONFIG.page_bytes
+        live = {(0,): bytes(5 * page)}
+        with tempfile.TemporaryDirectory() as folder:
+            with Cache(DOMAIN, folder, CONFIG) as cache:
+                cache.put([0], live[(0,)])
+            for _ in range(8):
+                with Cache(DOMAIN, folder, CONFIG) as cache:
+                    for step in range(16):
+                        base = rng.choice(list(live))
+                        dest = base if step % 5 == 0 else (rng.randrange(8),)
+                        n = rng.randint(1, 6 * page)
+                        expected = bytearray(live[base][:n].ljust(n, b"\0"))
+                        cuts = sorted(rng.sample(range(n + 1), 2 if n < 5 else 6))
+                        edits = []
+                        for a, b in zip(cuts[::2], cuts[1::2]):
+                            patch = bytes([rng.randrange(4)]) * (b - a)
+                            expected[a:b] = patch
+                            edits.append((a, patch))
+                        cache.fork(base, dest, n, edits)
+                        live[dest] = bytes(expected)
+                        entries = dict(cache.entries())
+                        self.assertIn(dest, entries)
+                        live = {k: live[k] for k in entries}
+                        pages = [p[i:i+page] for p in live.values() for i in range(0, len(p), page)]
+                        stats = cache.metrics()
+                        self.assertEqual(stats["references"], len(pages))
+                        self.assertEqual(stats["unique_pages"], len(set(pages)))
+                        self.assertLessEqual(stats["storage_bytes"], CONFIG.storage_bytes)
+                        for k, data in live.items():
+                            self.assertEqual(cache.match(k, exact=True).payload, data)
+            with Cache.inspect(folder) as reader:
+                self.assertEqual(live, {k: reader.match(k).payload for k, _ in reader.entries()})
 
     def test_peer_staging(self):
         def send(peer):

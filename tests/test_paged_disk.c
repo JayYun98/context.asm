@@ -109,6 +109,15 @@ int main(void) {
     assert(cc_fork(c, (cc_span){a,2}, (cc_span){b,4}, N, &damaged, 1) == -EBADMSG);
     assert(stats(c).checkpoints == 2 && stats(c).written_bytes == 0);
     assert(stats(c).ram_bytes <= opt.ram_bytes);
+    uint64_t before = stats(c).read_bytes;
+    memcpy(changed, original, N);
+    memset(changed, 0x77, P * 2);
+    cc_edit replace = {0, P * 2, changed};
+    assert(!cc_fork(c, (cc_span){a,2}, (cc_span){a,4}, N, &replace, 1));
+    assert(stats(c).read_bytes == before && stats(c).written_bytes == P);
+    assert(!cc_destroy(c));
+    c = open_pool(dir);
+    read_state(c, a, 4, changed);
     assert(!cc_destroy(c));
     fd = openat(dir, "ctx.index", O_RDWR);
     assert(fd >= 0 && !ftruncate(fd, 96) && !close(fd));

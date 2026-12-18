@@ -336,6 +336,14 @@ static Page *edited_page(Store *s, Page *p, uint64_t start, uint64_t bytes,
         ++p->refs;
         return p;
     }
+    if (*cursor < count) {
+        const cc_edit *r = &edits[*cursor];
+        uint64_t stop = r->offset + r->bytes;
+        if (r->offset <= start && stop >= end) {
+            if (stop == end) ++*cursor;
+            return intern(s, (const uint8_t *)r->data + (start - r->offset), bytes);
+        }
+    }
     uint8_t *dst = (uint8_t *)s->scratch;
     uint64_t keep = p ? (p->bytes < bytes ? p->bytes : bytes) : 0;
     if (keep) {
