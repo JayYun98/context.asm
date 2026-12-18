@@ -2,6 +2,7 @@
 """A local checkpoint inspector. All quantities on the CLI are bytes."""
 import argparse
 import json
+import subprocess
 from pathlib import Path
 import sys
 
@@ -27,6 +28,14 @@ def parser():
             sub.add_argument("--page-bytes", type=int, default=Config.page_bytes)
             sub.add_argument("--record-limit", type=int, default=Config.record_limit)
             sub.add_argument("--storage-bytes", type=int, default=Config.storage_bytes)
+    cert = commands.add_parser("certify", help="check an engine with live token-by-token replay")
+    cert.add_argument("binary", type=Path)
+    cert.add_argument("model", type=Path)
+    cert.add_argument("--steps", type=int, default=64)
+    cert.add_argument("--boundary", choices=("auto", "prompt", "chunk32"), default="auto")
+    cert.add_argument("--report", type=Path, help="write new JSON receipt including raw IDs")
+    offline = commands.add_parser("check", help="recheck an engine replay receipt offline")
+    offline.add_argument("report", type=Path)
     monitor = commands.add_parser("top", help="watch ctx-llama --paged --stats snapshots")
     monitor.add_argument("source", type=Path, help="cache directory or ctx.stats.json")
     monitor.add_argument("--once", action="store_true", help="print one snapshot and exit")
@@ -57,6 +66,22 @@ def report(result):
 def main():
     args = parser().parse_args()
     try:
+        if args.command in ("certify", "check"):
+            from ctx_cert import certify, verify
+            if args.command == "check":
+                doc = json.loads(args.report.read_text())
+            else:
+                if args.report and args.report.exists():
+                    raise ValueError("choose a new report path")
+                doc = certify(args.binary.resolve(), args.model.resolve(), args.steps, args.boundary,
+                              progress=lambda name: print(f"Testing {name}", file=sys.stderr))
+                if args.report:
+                    with args.report.open("x") as out:
+                        out.write(json.dumps(doc, separators=(",", ":")) + "\n")
+            counts = verify(doc)
+            print(f"PASS   {doc['boundary']}    {counts['requests']} requests    "
+                  f"{counts['restores']} restores    {counts['restored_ids']:,} restored IDs matched")
+            return
         if args.command == "top":
             from ctx_top import top
             return top(args)
@@ -72,7 +97,7 @@ def main():
             report(result)
     except BlockingIOError:
         sys.exit("ctx: cache is busy; close its writer before offline inspection")
-    except (OSError, ValueError, MemoryError) as err:
+    except (OSError, ValueError, MemoryError, subprocess.TimeoutExpired) as err:
         sys.exit(f"ctx: {err}")
 
 
