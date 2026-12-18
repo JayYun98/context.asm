@@ -31,7 +31,8 @@ def linux(args):
                         root / "restored" / record.name], check=True, timeout=180)
         replay = infer(root / "restored")
         if ([reference["source"], capture["source"], replay["source"]] != ["off", "cold", "file"]
-                or len(reference["ids"]) != 64 or replay["reused"] != reference["prompt_tokens"] - 1
+                or len(reference["ids"]) != 64
+                or replay["reused"] != reference.get("target", reference["prompt_tokens"] - 1)
                 or not reference["ids"] == capture["ids"] == replay["ids"]):
             raise RuntimeError("expected an exact 64-token restart after a verified device read")
         print(json.dumps({"gguf": Path(args.model).name, "ids": reference["ids"],

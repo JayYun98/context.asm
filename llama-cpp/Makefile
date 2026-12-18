@@ -8,7 +8,7 @@ INCLUDES := -I.. -I$(LLAMA_SRC)/include -I$(LLAMA_SRC)/ggml/include -I$(LLAMA_SR
 LIBS := $(addprefix $(BIN)/lib,llama.so ggml.so ggml-base.so ggml-cpu.so)
 LINK := ../build/libcontext-paged.a -L$(BIN) -Wl,-rpath,$(BIN) -lllama -lggml-base
 
-.PHONY: all engine test
+.PHONY: all engine test test-hybrid
 all: engine
 	$(MAKE) $(OUT)
 
@@ -33,3 +33,7 @@ test: all
 	../build/test-boundary "$(MODEL)"
 	python3 -B test_restart.py "$(OUT)" "$(MODEL)"
 	python3 -B test_paged_driver.py "$(OUT)" "$(MODEL)"
+
+test-hybrid: all
+	test -f "$(MODEL)"
+	python3 -B test_hybrid.py "$(OUT)" "$(MODEL)"
