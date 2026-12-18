@@ -39,6 +39,16 @@ class Acceptance(unittest.TestCase):
         self.rejected(lambda r: r["peer"][0]["cache"].update(storage_limit=0), "storage overflow")
         self.rejected(lambda r: r["repair"][0]["cache"].update(rejected=0), "bad page")
 
+    def test_receipt_consistency(self):
+        self.rejected(lambda r: r["peer"][0].update(restored_bytes=1), "payload changed")
+        self.rejected(lambda r: r["paged"][1].update(saved_bytes=9), "checkpoint size")
+        self.rejected(lambda r: r["mixed"][1]["cache"].update(mixed_hits=0), "mixed_hits")
+        self.rejected(lambda r: r["file_only"][0]["cache"].update(ram_bytes=1), "ram overflow")
+        self.rejected(lambda r: r["file_only"][0]["cache"].update(ram_limit=4096), "retained RAM")
+        self.rejected(lambda r: r["paged"][2]["cache"].update(reused_tokens=999), "reused_tokens")
+        self.rejected(lambda r: r["after_repair"][0]["cache"].update(rejected=1), "bad page")
+        self.rejected(lambda r: r["v1"][0].update(capture_us=10**12), "full request")
+
 
 if __name__ == "__main__":
     unittest.main()

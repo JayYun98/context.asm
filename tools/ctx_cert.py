@@ -87,7 +87,8 @@ def check_response(row, label, steps, reference=None, *, timing=True):
         require(integer(row.get(key)), f"{label}: invalid {key}")
     require(row["steps"] == steps and 0 < row["ttft_us"] < row["generation_us"] and
             row["ttft_us"] + row["decode_us"] == row["generation_us"] and
-            row["wait_us"] <= row["lookup_us"] <= row["ttft_us"],
+            row["wait_us"] <= row["lookup_us"] and
+            row["lookup_us"] + row["capture_us"] + row["submit_us"] <= row["ttft_us"],
             f"{label}: timing does not cover the full request")
     require(type(row.get("decode_tps")) in (float, int) and
             math.isclose(row["decode_tps"], (steps-1)*1e6/row["decode_us"], rel_tol=1e-6),
@@ -104,9 +105,10 @@ def verify(doc):
             "missing run or unsupported token count")
     boundary = doc.get("boundary")
     require(boundary in ("prompt", "suffix", "chunk32"), "unknown prefill recipe")
-    oracle, counts = {}, Counter()
+    oracle, counts, sizes = {}, Counter(), {}
     for mode, (order, sources) in SCHEDULE.items():
         group = groups[mode]
+        totals = Counter()
         require(isinstance(group, list) and len(group) == len(order), f"{mode}: incomplete run")
         for i, (tag, row, expected) in enumerate(zip(order, group, sources)):
             label = f"{mode}[{i}] {tag}"
@@ -126,7 +128,11 @@ def verify(doc):
                 base = "A" if tag == "X" and mode == "paged" else tag
                 reused = oracle[base]["target"]
                 require(reused > 0, f"{label}: empty reused prefix")
+                require(sizes.get(base) == row["restored_bytes"], f"{label}: restored payload changed")
             require(row["reused"] == reused, f"{label}: expected {reused} reused tokens")
+            if mode != "off":
+                size = row["saved_bytes"] or row["restored_bytes"]
+                require(sizes.setdefault(tag, size) == size, f"{label}: checkpoint size changed")
             if mode == "paged" and tag == "X" and boundary == "chunk32":
                 require(reused <= row["target"], f"{label}: invalid extension")
             require(row["prefetched"] == (reused if mode == "prefetch" and i == 1 else 0),
@@ -141,8 +147,19 @@ def verify(doc):
                         integer(stats.get("unique_pages"), 1, stats["references"]) and
                         stats.get("shared_pages") == stats["references"] - stats["unique_pages"],
                         f"{label}: impossible page counters")
-                if mode == "repair" and i == 0:
-                    require(integer(stats.get("rejected"), 1), f"{label}: bad page not detected")
+                if mode == "file_only":
+                    require(stats["ram_limit"] == 0, f"{label}: file-only retained RAM")
+                if mode == "mixed":
+                    require(stats["ram_limit"] == 65536, f"{label}: expected one RAM page")
+                require(stats.get("rejected") == int(mode == "repair"), f"{label}: bad page count")
+                totals["requests"] += 1
+                totals["reused_tokens"] += reused
+                totals["captures"] += int(bool(row["saved_bytes"]))
+                totals["misses" if expected == "cold" else expected + "_hits"] += 1
+                for key in ("requests", "reused_tokens", "captures", "misses",
+                            "ram_hits", "file_hits", "mixed_hits", "device_hits"):
+                    require(integer(stats.get(key)) and stats[key] == totals[key],
+                            f"{label}: inconsistent {key} counter")
                 if mode == "prefetch" and i == 1:
                     require(integer(stats.get("worker_reads"), 1) or integer(stats.get("ring_reads"), 1),
                             f"{label}: missing async read")
