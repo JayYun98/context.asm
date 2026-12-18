@@ -34,7 +34,7 @@ class Acceptance(unittest.TestCase):
         self.rejected(lambda r: r["paged"][0].update(saved_bytes=0), "checkpoint write")
         self.rejected(lambda r: r["paged"][1].update(disk_status=-5), "disk_status")
         self.rejected(lambda r: r["paged"][2].update(decode_tps=1000), "decode denominator")
-        self.rejected(lambda r: r["off"][1].update(boundary="prompt"), "wrong target")
+        self.rejected(lambda r: r["off"][1].update(boundary="chunk32"), "wrong target")
         self.rejected(lambda r: r["prefetch"][1].update(prefetched=0), "prefetch")
         self.rejected(lambda r: r["peer"][0]["cache"].update(storage_limit=0), "storage overflow")
         self.rejected(lambda r: r["repair"][0]["cache"].update(rejected=0), "bad page")
