@@ -369,6 +369,9 @@ PUBLIC int64_t cc_fork(cc_cache *cache, cc_span base, cc_span target, uint64_t b
         sizeof(Record) + 4 * target.count + bytes > s->options.record_limit ||
         !edits_valid(edits, count, bytes)) return -EINVAL;
     if (s->readonly) return -EROFS;
+    /* An attached import shadows a committed key for reads. A fork is a
+       publication, so require an explicit decision to persist that import. */
+    if (imported_matches(s, base.ids, base.count)) return *s->status = -EAGAIN;
     Entry *src = pc_best(s, base.ids, base.count);
     if (!src || src->count != base.count) return -ENOENT;
     Entry *e = pc_entry(s, target.ids, target.count, bytes);

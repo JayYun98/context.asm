@@ -77,6 +77,22 @@ class PythonClient(unittest.TestCase):
                     other.import_record(raw)
             self.assertEqual(cache.match(KEY).payload, PAYLOAD)
 
+    def test_fork_never_uses_shadowed_base(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with Cache(DOMAIN, config=CONFIG) as source, Cache(DOMAIN, folder, CONFIG) as dest:
+                dest.put(KEY, b"old")
+                source.put(KEY, b"new")
+                dest.import_record(source.export(KEY))
+                self.assertEqual(dest.match(KEY, exact=True).payload, b"new")
+                with self.assertRaises(OSError) as failure:
+                    dest.fork(KEY, [9], 4, [(3, b"!")])
+                self.assertEqual(failure.exception.errno, errno.EAGAIN)
+                self.assertIsNone(dest.match([9]))
+                dest.flush(KEY)
+                dest.fork(KEY, [9], 4, [(3, b"!")])
+            with Cache.inspect(folder) as view:
+                self.assertEqual(view.match([9]).payload, b"new!")
+
     def test_peer_staging(self):
         def send(peer):
             with Cache(DOMAIN, config=CONFIG) as source:

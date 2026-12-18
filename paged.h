@@ -34,7 +34,9 @@ typedef struct {
 
 /* Create a new independent key from an exact base. Edits are ordered,
    non-overlapping and within the new length. Unwritten growth is zero.
-   The old key may be the same as the new one. Return zero or a negative errno. */
+   The old key may be the same as the new one. An attached store returns
+   -EAGAIN if the base has a pending import: cc_flush it before forking.
+   Return zero or a negative errno. */
 int64_t cc_fork(cc_cache *, cc_span base, cc_span target, uint64_t bytes,
                 const cc_edit *edits, uint64_t edit_count);
 
