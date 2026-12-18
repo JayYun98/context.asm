@@ -4,6 +4,8 @@ The [C API](../context.h) uses the Linux x86-64 System V ABI. Each cache has one
 
 ## ABI 1
 
+This page describes the contiguous store. The [optional page store](paged.md) implements the same calls and adds sharing, branching, async I/O and device placement. Both use the same v1 record for export.
+
 `make` builds a linkable object, `libcontext.a`, and `libcontext.so.1` with no shared library dependencies. Use `make install PREFIX=/usr/local` to install the libraries, linker symlink and header. Packagers can pass `DESTDIR`. Link with `-lcontext`, or use the archive directly for a static core.
 
 The Linux x86-64 LP64 contract fixes the function signatures, result and span layouts in [context.h](../context.h). The cache handle stays opaque. New entry points may be added within a major version. Removing an entry point, changing its contract or changing a public layout requires a new SONAME and ABI version. `cc_abi_version()` and `cc_record_version()` report the two independent versions. Use `make test-abi` with a C11 compiler to check the shared library and saved bytes.
@@ -49,6 +51,7 @@ The arena reserves one extra record for scratch space, metadata, and 4 MiB for p
 | `cc_put` | Copies a nonempty payload. Returns 1 on admission to RAM. Replaces an identical key or evicts the least recently used slot. |
 | `cc_capture` | Calls the engine writer once with a bounded scratch destination after checking capacity. Only an exact byte count publishes the new record. The callback must not reenter this cache, retain pointers or unwind through assembly. |
 | `cc_borrow` | Returns the same prefix and length as a successful match, with a read-only pointer into RAM. A miss clears the pointer. Consume the bytes before the next cache call except tier/status queries. The address may only be four-byte aligned. |
+| `cc_borrow_exact` | As `cc_borrow`, but a shorter key is a miss. Use this for logits tied to the entire prompt. |
 | `cc_match` | Copies the payload of the longest complete saved prefix. Returns the token count and payload size. A miss or a short output buffer returns zero for both. |
 | `cc_tier` | Reports the last match, borrow or export. 0 means miss, 1 means RAM, and 2 means the lookup loaded a file into RAM. |
 | `cc_status` | Reports the persistence result after an admitted put, capture or flush. A negative Linux error means the file write failed or durability is uncertain. A successful RAM admission still stands. |

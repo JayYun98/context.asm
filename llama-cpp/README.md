@@ -32,20 +32,70 @@ echo 'Once upon a time, a little girl named Lily had a big red ball.' | build/ct
 
 With an empty directory the first process reports `cold → cold → file → ram`. The second process reports `file`. A single RAM slot forces B to evict A. Eight files retain both. The last prompt token runs again to produce logits, so a hit on the 18-token prompt restores 17 and runs one. No generated answer is stored.
 
-```text
-ctx-llama MODEL.gguf CACHE_DIR|- [TOKENS] [NAMESPACE]
+## Keep A and B in memory
+
+The same driver can split each checkpoint into pages. Use a new directory. The commands below run four prompts, show the last live snapshot and verify the saved files after the driver exits.
+
+```sh
+build/ctx-llama build/stories.gguf build/pages 64 demo --paged --stats <<'EOF'
+Once upon a time, a little girl named Lily had a big red ball.
+A tiny purple bird lived inside an old clock.
+Once upon a time, a little girl named Lily had a big red ball.
+Once upon a time, a little girl named Lily had a big red ball.
+EOF
+tools/ctx top build/pages --once
+tools/ctx verify build/pages
 ```
 
-One text prompt per line, one JSON result per prompt. Use `-` for an unsplit, cache-disabled baseline. The driver emits a fixed number of greedy IDs (1–256, default 32), even across end tokens. Compare `ids` for exact parity. The `text` field is for display. `ttft_us` covers memory reset through first greedy selection and includes any synchronous capture. It excludes startup, hashing, tokenization and printing. A nonzero `disk_status` indicates a failed or uncertain write even if RAM admission succeeded. `saved_bytes` is zero on a full hit, a single-token prompt or a failed capture.
+Expect `cold → cold → ram → ram` with the default budget. The driver writes each new checkpoint to disk on admission. Leave the directory in place and run again with `--ram-bytes 0` to read every checkpoint from the file. File hits can come from the OS page cache. Pass `--stats` and run `tools/ctx top build/pages` in another terminal for a live view.
 
-The driver uses one CPU thread, 512 context positions, and a 128 MiB **per-record** ceiling. It hashes the model contents (including tokenizer), engine build, fixed execution profile and namespace. Treat the model and linked libraries as immutable. Use a separate private directory per domain and one writer at a time. Never accept untrusted serialized model state. The namespace is a compatibility key, not access control.
+| Option | Default | Effect |
+|---|---:|---|
+| `--slots` | 8 | Maximum committed keys in the store. |
+| `--page-bytes` | 65536 | A power of two from 4096 to 1048576. |
+| `--record-limit` | 134217728 | Maximum portable record, including the key and header. |
+| `--ram-bytes` | 67108864 | Bytes for retained pages. Set to zero for file only. |
+| `--storage-bytes` | 536870912 | Budget for live unique file pages. |
+| `--lookahead` | off | Read the next prompt line and submit its missing pages before decoding the current response. Use finite input. |
+| `--io` | `auto` | Prefer `io_uring` and fall back to a child process. `worker` and `ring` select one backend. |
+| `--stats` | off | Publish `ctx.stats.json` at the end of each request. |
+
+The flags above require `--paged`. Supply unsigned decimal byte counts. You can change the RAM budget and I/O policy when you reopen the store. Keep the page size, slot count, record limit and effective file budget fixed. [Repack to change them](../docs/paged.md#inspect-and-migrate).
+
+## Keep the prefill shape reproducible
+
+The CPU profile runs one sequence on one thread, with 512 context positions. `--boundary` applies to the control, v1 and paged paths.
+
+| Setting | Saved state | When a prompt gets longer |
+|---|---|---|
+| `auto` for attention or recurrent models | Sequence before the last prompt token | Resume the longest saved prefix. Run at least one token for fresh logits. |
+| `auto` for hybrid models, or `prompt` | Entire sequence and the final unsampled float logits | Require an exact key. Compute an extended prompt from the start. |
+| `chunk32` | Sequence at a multiple of 32 strictly below the prompt length | Reuse aligned chunks. Run the remaining 1 to 32 tokens for an exact repeat. |
+
+A split just before the last prompt token changed greedy outputs on Qwen3.5, even without saving any bytes. An exact hit now resumes the original prefill result. The adapter stores logits for **all** vocabulary items before the first selection. It never stores the continuation. `chunk32` sets `n_ubatch=32` for **both** the cache and control. Its outputs need not match the default `n_ubatch=512` profile.
+
+Use one private directory for each model, engine build, boundary policy and namespace. The driver hashes these inputs, including the tokenizer inside the GGUF. Keep the model and linked libraries immutable. A namespace separates compatible records. It does not authenticate them. Load serialized model state only from trusted writers.
+
+## Read a response
+
+```text
+ctx-llama MODEL.gguf CACHE_DIR|- [TOKENS] [NAMESPACE] [--boundary auto|prompt|chunk32] [--paged ...]
+```
+
+Send one text prompt per line. The driver prints one JSON object per prompt. Use `-` as the directory for a cache-off control. Each response has 1 to 256 greedy IDs, default 32. Generation continues across end tokens. Compare the entire `ids` array. The `text` field is for display.
+
+- `target` is the chosen checkpoint boundary. `reused + prefill_tokens` equals `prompt_tokens`. `saved_bytes` counts a new payload. `restored_bytes` counts the state the engine accepted. A nonzero `disk_status` indicates a failed or uncertain write.
+- `source` is `off`, `cold`, `ram`, `file`, `device`, `mixed` or `rejected`. A mixed read assembled one checkpoint from multiple tiers. This CPU driver does not register a device.
+- `ttft_us` includes memory reset, any wait for prefetch, restore, prefill, capture, submission of the next read and the first greedy selection. It excludes startup, model hashing, tokenization and printing. `generation_us` ends at the last selection. `decode_tps` measures the remaining `steps - 1` tokens and is null for a single step.
+
+Run `tools/ctx certify build/ctx-llama build/stories.gguf --report build/stories.json` to [check a full replay](../docs/certification.md). Use `make -C llama-cpp test-hybrid MODEL=/path/to/Qwen3.5-0.8B-Q4_K_M.gguf` to exercise both hybrid policies.
 
 ## Use the adapter in another program
 
 1. Check `context_asm::supported(ctx)` before splitting prefill. Use one dedicated context with one sequence and positions starting at zero. Create the cache using a domain covering **all** model parts, execution options, tokenizer, adapters, serialization revision and trust boundary.
-2. Call `restore(ctx, cache, ids, count)` once per request. It clears the sequence. A hit directly consumes a borrowed view of the longest saved prefix strictly shorter than the prompt. A cold miss or a rejected engine payload resumes at zero. A rejected payload clears any partially restored state.
+2. For exact prompts, call `restore_prompt` with the full key. Use its returned scores or run the entire prefill and `capture_prompt` before sampling. For suffix reuse, call `restore(ctx, cache, ids, count)` once per request. It clears the sequence. A hit directly consumes a borrowed view of the longest saved prefix strictly shorter than the prompt. A cold miss or a rejected engine payload resumes at zero. A rejected payload clears any partially restored state.
 3. Process tokens from `hit.tokens` to the chosen boundary. Call `capture` only when the engine holds exactly that prefix. Check `cc_status` after admission. Finish the suffix, request logits and sample. See [the driver](main.cpp) for a working loop.
 
-The sequence API owns the meaning of the bytes. It can represent attention or recurrent state. No extra state-sized vector is needed in the adapter: the engine serializes into core scratch, and restores from a validated RAM slot. The core still copies on admission; the engine may also copy. The cache does not save sampler, RNG, external tool, or speculative execution state.
+The sequence API owns the meaning of the bytes. It can represent attention or recurrent state. No extra state-sized vector is needed in the adapter: the engine serializes into core scratch, and restores from a validated RAM slot. The core copies on admission. The engine may also copy. The cache does not save sampler, RNG, external tool, or speculative execution state.
 
 [Reproduce the CPU checks and see the recorded runs](../benchmarks/cpu-v1/REPORT.md).

@@ -41,6 +41,23 @@ llm-asm/build/disk/qwen35 -m "$MODEL" --ple-gguf "$PLE" --gpu 0 \
 
 Use one writer per dedicated, trusted directory. The disk build binds eight slots only if inherited FD 3 is a directory. Otherwise it uses DRAM alone. Rebuild with a new namespace when inputs change. In particular, never reuse checkpoints made before the PLE fix. The engine cannot detect replacement weights behind the same namespace. It also checks chunk size, KV precision, IMMA mode and PLE presence at restore time.
 
+## Use the page store
+
+After generating `llm-asm/context.domain` as above, choose an empty, private directory. Use the same domain when converting a compatible v1 checkpoint. Do not mix both layouts in one directory.
+
+```sh
+make paged
+make -C llm-asm Q4_PAGED=1 test all
+mkdir -m 700 "$PAGED_DIR"
+llm-asm/build/paged/qwen35 -m "$MODEL" --ple-gguf "$PLE" --gpu 0 \
+    --serve-abi --no-mtp --context-cache --prefill-chunk 64 3<"$PAGED_DIR"
+tools/ctx verify "$PAGED_DIR"
+```
+
+The build links the freestanding page store. It reserves two full states of RAM and eight of file capacity, rounded to 64 KiB pages. FD 3 must refer to an open directory for persistence. A failed bind leaves RAM available. The model adapter still owns GPU DMA and the regions that make up a resumable hybrid state.
+
+Run `make integration-paged` after installation to compile the pinned overlay and exercise the simulated GPU path, including a restart through v1 and back. This gate does not run CUDA. [Local replay coverage](../docs/certification.md) separates the fixture and archived GPU logs from live CPU inference.
+
 ## Verification limits
 
 `make -C llm-asm test-disk` runs the patched ABI loop, adapter and core with a byte tokenizer, simulated forward and memory copies. Each request starts a new process against one temporary directory. A, B, A, extended A, repeated extended A and original A must report 0, 0, 8, 8, 28 and 8 cached tokens. The test compares position, both PLE predecessors, K/V including poisoned tails, convolution, SSM and PLE history against separate cache-disabled runs. It checks these bytes before the first forward and after prefill, then compares every mock TOKEN frame and END. The 30-byte extension reaches the 32-position limit during decode.
