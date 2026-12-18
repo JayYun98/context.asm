@@ -34,8 +34,10 @@ uint64_t cc_backend_digest(const Record *);
 
 struct Page {
     Page *next;
+    Page *older, *newer;
     uint64_t hash, seen;
-    uint32_t bytes, refs;
+    uint32_t bytes, refs, projected;
+    unsigned resident, stored;
 };
 
 struct Entry {
@@ -57,6 +59,10 @@ struct Store {
     Page **index, *pages, *free;
     uint64_t buckets, capacity, high;
     uint8_t *arena;
+    Page *oldest, *newest;
+    Record *imported;
+    int dir, fd, fault;
+    uint64_t generation;
 };
 
 _Static_assert(offsetof(Store, options) == 32, "NASM backend header");
@@ -80,5 +86,20 @@ static inline uint64_t pages_for(Store *s, uint64_t n) {
 }
 
 #define PUBLIC __attribute__((visibility("default")))
+
+uint64_t pc_hash(const void *, size_t);
+Entry *pc_entry(Store *, const void *, uint64_t, uint64_t);
+void pc_drop(Store *, Entry *);
+void pc_install(Store *, unsigned, Entry *);
+int pc_reference(Store *, Entry *, uint64_t, uint64_t, uint64_t);
+void pc_clear(Store *);
+void pc_touch(Store *, Page *);
+void pc_trim(Store *);
+int pc_load(Store *, Page *);
+int pc_read_page(Store *, Page *, void *);
+int pc_commit(Store *, Entry **, Entry *);
+uint64_t pc_bind(Store *, uint64_t, uint64_t);
+void pc_detach(Store *);
+void pc_reclaim(Store *, Page *);
 
 #endif

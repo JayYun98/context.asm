@@ -1,31 +1,73 @@
 #include "internal.h"
 
-uint64_t pc_hash(const void *, size_t);
-
 static unsigned bucket(Store *s, uint64_t hash) {
     return hash & (s->buckets - 1);
+}
+
+static void unlink_ram(Store *s, Page *p) {
+    if (p->older) p->older->newer = p->newer;
+    else s->oldest = p->newer;
+    if (p->newer) p->newer->older = p->older;
+    else s->newest = p->older;
+    p->older = p->newer = NULL;
+}
+
+void pc_touch(Store *s, Page *p) {
+    if (p->resident) {
+        if (s->newest == p) return;
+        unlink_ram(s, p);
+    } else {
+        p->resident = 1;
+        s->stats.ram_bytes += s->options.page_bytes;
+    }
+    p->older = s->newest;
+    if (s->newest) s->newest->newer = p;
+    else s->oldest = p;
+    s->newest = p;
+}
+
+static void evict_ram(Store *s, Page *p) {
+    unlink_ram(s, p);
+    p->resident = 0;
+    s->stats.ram_bytes -= s->options.page_bytes;
+    os(__NR_madvise, (long)body(s, p), s->options.page_bytes, MADV_DONTNEED, 0, 0, 0);
+}
+
+void pc_trim(Store *s) {
+    Page *p = s->oldest;
+    while (p && s->stats.ram_bytes > s->stats.ram_limit) {
+        Page *next = p->newer;
+        if (p->stored) evict_ram(s, p);
+        p = next;
+    }
+}
+
+static Page *new_page(Store *s) {
+    if (s->free) {
+        Page *p = s->free;
+        s->free = p->next;
+        return p;
+    }
+    while (s->high < s->capacity && s->pages[s->high].refs) ++s->high;
+    return s->high < s->capacity ? s->pages + s->high++ : NULL;
 }
 
 static Page *intern(Store *s, const void *data, uint32_t bytes) {
     uint64_t hash = pc_hash(data, bytes);
     Page **chain = s->index + bucket(s, hash);
     for (Page *p = *chain; p; p = p->next) {
-        if (p->hash == hash && p->bytes == bytes && equal(body(s, p), data, bytes)) {
+        if (p->hash == hash && p->bytes == bytes && !pc_load(s, p) && equal(body(s, p), data, bytes)) {
             ++p->refs;
             return p;
         }
     }
-    Page *p = s->free;
-    if (p) s->free = p->next;
-    else {
-        if (s->high == s->capacity) return NULL;
-        p = s->pages + s->high++;
-    }
+    Page *p = new_page(s);
+    if (!p) return NULL;
     *p = (Page){.refs = 1, .bytes = bytes, .hash = hash, .next = *chain};
     *chain = p;
     copy(body(s, p), data, bytes);
+    pc_touch(s, p);
     ++s->stats.unique_pages;
-    s->stats.ram_bytes += s->options.page_bytes;
     return p;
 }
 
@@ -34,14 +76,17 @@ static void drop_page(Store *s, Page *p) {
     Page **chain = s->index + bucket(s, p->hash);
     while (*chain != p) chain = &(*chain)->next;
     *chain = p->next;
-    p->next = s->free;
-    s->free = p;
+    if (p->resident) evict_ram(s, p);
+    if (p->stored) pc_reclaim(s, p);
+    p->stored = 0;
+    if ((uint64_t)(p - s->pages) < s->high) {
+        p->next = s->free;
+        s->free = p;
+    }
     --s->stats.unique_pages;
-    s->stats.ram_bytes -= s->options.page_bytes;
-    os(__NR_madvise, (long)body(s, p), s->options.page_bytes, MADV_DONTNEED, 0, 0, 0);
 }
 
-static void discard(Store *s, Entry *e) {
+void pc_drop(Store *s, Entry *e) {
     if (!e) return;
     for (uint64_t i = 0; i < e->pages; ++i)
         if (e->part[i]) drop_page(s, e->part[i]);
@@ -55,7 +100,7 @@ static void remove_entry(Store *s, unsigned slot) {
     s->stats.logical_bytes -= e->bytes;
     --s->stats.checkpoints;
     s->entries[slot] = NULL;
-    discard(s, e);
+    pc_drop(s, e);
 }
 
 static int same(Entry *e, const void *ids, uint64_t count) {
@@ -86,7 +131,7 @@ static Entry *best(Store *s, const void *ids, uint64_t count) {
     return match;
 }
 
-static Entry *begin_entry(Store *s, const void *ids, uint64_t count, uint64_t bytes) {
+Entry *pc_entry(Store *s, const void *ids, uint64_t count, uint64_t bytes) {
     uint64_t n = pages_for(s, bytes);
     Entry *e = reserve(footprint(count, n));
     if (!e) return NULL;
@@ -106,49 +151,136 @@ static void append(Entry *e, uint64_t i, Page *p) {
     }
 }
 
-static int publish(Store *s, Entry *e) {
-    if (e->distinct * s->options.page_bytes > s->stats.ram_limit) {
-        discard(s, e);
-        return -ENOSPC;
+int pc_reference(Store *s, Entry *e, uint64_t i, uint64_t id, uint64_t hash) {
+    if (id >= s->capacity) return -EBADMSG;
+    Page *p = s->pages + id;
+    uint64_t bytes = e->bytes - i * s->options.page_bytes;
+    if (bytes > s->options.page_bytes) bytes = s->options.page_bytes;
+    if (p->refs) {
+        if (p->hash != hash || p->bytes != bytes) return -EBADMSG;
+        ++p->refs;
+    } else {
+        Page **chain = s->index + bucket(s, hash);
+        *p = (Page){.refs = 1, .bytes = bytes, .hash = hash, .next = *chain, .stored = 1};
+        *chain = p;
+        ++s->stats.unique_pages;
     }
-    unsigned slot = destination(s, tokens(e), e->count);
-    if (s->entries[slot] && !same(s->entries[slot], tokens(e), e->count))
-        ++s->stats.evictions;
-    remove_entry(s, slot);
-    while (s->stats.ram_bytes > s->stats.ram_limit) {
-        unsigned victim = 0;
-        uint64_t oldest = UINT64_MAX;
-        for (unsigned i = 0; i < s->options.slots; ++i) {
-            Entry *old = s->entries[i];
-            if (old && old->last < oldest) {
-                oldest = old->last;
-                victim = i;
-            }
-        }
-        ++s->stats.evictions;
-        remove_entry(s, victim);
-    }
+    append(e, i, p);
+    return 0;
+}
+
+void pc_install(Store *s, unsigned slot, Entry *e) {
     s->entries[slot] = e;
     s->stats.logical_bytes += e->bytes;
     s->stats.references += e->pages;
     ++s->stats.checkpoints;
+}
+
+static void clear_import(Store *s) {
+    if (!s->imported) return;
+    s->stats.ram_bytes -= s->imported->size;
+    release((uint8_t *)s->imported - 8, s->imported->size + 8);
+    s->imported = NULL;
+}
+
+void pc_clear(Store *s) {
+    clear_import(s);
+    if (s->entries)
+        for (unsigned i = 0; i < s->options.slots; ++i)
+            remove_entry(s, i);
+    s->stats.storage_bytes = 0;
+    s->clock = 0;
+    s->high = 0;
+    s->free = NULL;
+}
+
+/* Select victims against prospective references. No committed page is
+   released until the replacement catalog is durable. */
+static int plan_slots(Store *s, Entry *e, unsigned slot, Entry **plan) {
+    const uint64_t unit = s->options.page_bytes;
+    const uint64_t limit = (s->fd < 0 ? s->stats.ram_limit : s->stats.storage_limit) / unit;
+    if (e->distinct > limit) return -ENOSPC;
+    uint64_t unique = 0;
+    for (unsigned i = 0; i < s->options.slots; ++i) {
+        Entry *v = plan[i] = i == slot ? e : s->entries[i];
+        if (v)
+            for (uint64_t j = 0; j < v->pages; ++j)
+                v->part[j]->projected = 0;
+    }
+    for (unsigned i = 0; i < s->options.slots; ++i) {
+        Entry *v = plan[i];
+        if (v)
+            for (uint64_t j = 0; j < v->pages; ++j)
+                unique += v->part[j]->projected++ == 0;
+    }
+    while (unique > limit) {
+        unsigned victim = s->options.slots;
+        for (unsigned i = 0; i < s->options.slots; ++i)
+            if (i != slot && plan[i] &&
+                (victim == s->options.slots || plan[i]->last < plan[victim]->last))
+                victim = i;
+        if (victim == s->options.slots) return -ENOSPC;
+        Entry *old = plan[victim];
+        for (uint64_t j = 0; j < old->pages; ++j)
+            unique -= --old->part[j]->projected == 0;
+        plan[victim] = NULL;
+    }
+    return 0;
+}
+
+static int imported_matches(Store *s, const void *ids, uint64_t count) {
+    return s->imported && s->imported->count == count && equal(s->imported->ids, ids, count * 4);
+}
+
+static int publish(Store *s, Entry *e) {
+    Entry *plan[CC_MAX_SLOTS];
+    unsigned slot = destination(s, tokens(e), e->count);
+    int rc = plan_slots(s, e, slot, plan);
+    if (!rc && s->fd >= 0) rc = pc_commit(s, plan, e);
+    if (rc) {
+        pc_drop(s, e);
+        pc_trim(s);
+        *s->status = rc;
+        return rc;
+    }
+    for (unsigned i = 0; i < s->options.slots; ++i) {
+        if (!s->entries[i] || plan[i] == s->entries[i]) continue;
+        if (!same(s->entries[i], tokens(e), e->count)) ++s->stats.evictions;
+        remove_entry(s, i);
+    }
+    if (imported_matches(s, tokens(e), e->count)) clear_import(s);
+    pc_install(s, slot, e);
+    if (s->fd >= 0) s->stats.storage_bytes = s->stats.unique_pages * s->options.page_bytes;
+    pc_trim(s);
     ++s->stats.captures;
-    *s->status = 0;
+    *s->status = s->fault;
     return 0;
 }
 
 static uint64_t save(Store *s, const Record *record, int persist) {
-    (void)persist;
+    if (!persist && s->fd >= 0) {
+        /* Unflushed peer imports must not change the directory. Reserve
+           one complete, evictable staging record until explicit flush. */
+        if (record->size > s->stats.ram_limit) return 0;
+        uint8_t *tmp = reserve(record->size + 8);
+        if (!tmp) return 0;
+        copy(tmp + 8, record, record->size);
+        clear_import(s);
+        s->imported = (Record *)(tmp + 8);
+        s->stats.ram_bytes += record->size;
+        pc_trim(s);
+        return 1;
+    }
     const uint8_t *ids = (const uint8_t *)record + sizeof(*record);
     const uint8_t *ptr = ids + 4 * record->count;
-    Entry *e = begin_entry(s, ids, record->count, record->bytes);
+    Entry *e = pc_entry(s, ids, record->count, record->bytes);
     if (!e) return 0;
     uint64_t left = record->bytes;
     for (uint64_t i = 0; i < e->pages; ++i) {
         uint64_t bytes = left < s->options.page_bytes ? left : s->options.page_bytes;
         Page *p = intern(s, ptr, bytes);
         if (!p) {
-            discard(s, e);
+            pc_drop(s, e);
             return 0;
         }
         append(e, i, p);
@@ -179,6 +311,7 @@ static Page *edited_page(Store *s, Page *p, uint64_t start, uint64_t bytes,
     }
     uint8_t *dst = (uint8_t *)s->scratch;
     uint64_t keep = p ? (p->bytes < bytes ? p->bytes : bytes) : 0;
+    if (keep && pc_load(s, p)) return NULL;
     if (keep) copy(dst, body(s, p), keep);
     for (uint64_t i = keep; i < bytes; ++i) dst[i] = 0;
     while (*cursor < count && edits[*cursor].offset < end) {
@@ -203,7 +336,7 @@ PUBLIC int64_t cc_fork(cc_cache *cache, cc_span base, cc_span target, uint64_t b
         !edits_valid(edits, count, bytes)) return -EINVAL;
     Entry *src = best(s, base.ids, base.count);
     if (!src || src->count != base.count) return -ENOENT;
-    Entry *e = begin_entry(s, target.ids, target.count, bytes);
+    Entry *e = pc_entry(s, target.ids, target.count, bytes);
     if (!e) return -ENOMEM;
     uint64_t cursor = 0;
     for (uint64_t i = 0; i < e->pages; ++i) {
@@ -213,7 +346,7 @@ PUBLIC int64_t cc_fork(cc_cache *cache, cc_span base, cc_span target, uint64_t b
         Page *old = i < src->pages ? src->part[i] : NULL;
         Page *part = edited_page(s, old, pos, n, edits, count, &cursor);
         if (!part) {
-            discard(s, e);
+            pc_drop(s, e);
             return -ENOMEM;
         }
         append(e, i, part);
@@ -223,9 +356,31 @@ PUBLIC int64_t cc_fork(cc_cache *cache, cc_span base, cc_span target, uint64_t b
     return rc;
 }
 
+static int64_t flush_store(Store *s, const uint32_t *ids, uint64_t count) {
+    int rc = -EINVAL;
+    if (s->fd >= 0) {
+        if (imported_matches(s, ids, count)) {
+            if (save(s, s->imported, 1)) return *s->status;
+            rc = *s->status ? *s->status : -ENOMEM;
+        } else {
+            Entry *e = best(s, ids, count);
+            if (e && e->count == count) rc = s->fault;
+        }
+    }
+    *s->status = rc;
+    return rc;
+}
+
 static Record *lookup(Store *s, const uint32_t *ids, uint64_t count) {
     ++s->stats.requests;
     Entry *e = best(s, ids, count);
+    if (s->imported && s->imported->count <= count &&
+        (!e || e->count <= s->imported->count) && imported_matches(s, ids, s->imported->count)) {
+        *s->tier = CC_RAM;
+        ++s->stats.ram_hits;
+        s->stats.reused_tokens += s->imported->count;
+        return s->imported;
+    }
     if (!e) {
         ++s->stats.misses;
         return NULL;
@@ -238,24 +393,32 @@ static Record *lookup(Store *s, const uint32_t *ids, uint64_t count) {
     copy(r->domain, s->domain, sizeof(r->domain));
     r->reserved = 0;
     copy(r->ids, tokens(e), e->count * 4);
+    int file = 0;
     uint8_t *dst = (uint8_t *)r + sizeof(*r) + e->count * 4;
     for (uint64_t i = 0; i < e->pages; ++i) {
         Page *p = e->part[i];
+        file |= !p->resident;
+        if (pc_load(s, p)) {
+            pc_trim(s);
+            ++s->stats.rejected;
+            ++s->stats.misses;
+            return NULL;
+        }
         copy(dst, body(s, p), p->bytes);
         dst += p->bytes;
     }
     r->digest = cc_backend_digest(r);
     e->last = ++s->clock;
-    *s->tier = CC_RAM;
-    ++s->stats.ram_hits;
+    pc_trim(s);
+    *s->tier = file ? CC_FILE : CC_RAM;
+    if (file) ++s->stats.file_hits;
+    else ++s->stats.ram_hits;
     s->stats.reused_tokens += e->count;
     return r;
 }
 
 static void close_store(Store *s) {
-    if (s->entries)
-        for (unsigned i = 0; i < s->options.slots; ++i)
-            remove_entry(s, i);
+    pc_detach(s);
     release(s->entries, s->options.slots * sizeof(Entry *));
     release(s->pages, s->capacity * sizeof(Page));
     release(s->arena, s->capacity * s->options.page_bytes);
@@ -263,14 +426,9 @@ static void close_store(Store *s) {
     release(s, sizeof(*s));
 }
 
-static uint64_t bind_files(Store *s, uint64_t fd, uint64_t files) {
-    (void)s;
-    (void)fd;
-    return files == 0;
-}
-
 static const Methods methods = {
-    .close = close_store, .save = save, .lookup = lookup, .bind = bind_files,
+    .close = close_store, .save = save, .lookup = lookup, .bind = pc_bind,
+    .flush = flush_store,
 };
 
 PUBLIC cc_cache *cc_create_paged(const cc_options *opts, const uint8_t domain[32]) {
@@ -278,10 +436,12 @@ PUBLIC cc_cache *cc_create_paged(const cc_options *opts, const uint8_t domain[32
         opts->record_limit < CC_HEADER_BYTES + 5 || opts->record_limit > CC_MAX_RECORD_BYTES ||
         opts->page_bytes < 4096 || opts->page_bytes > (1u << 20) ||
         (opts->page_bytes & (opts->page_bytes - 1)) ||
-        opts->io > CC_IO_RING || opts->storage_bytes || opts->ram_bytes < opts->page_bytes)
+        opts->io > CC_IO_RING || (opts->storage_bytes && opts->storage_bytes < opts->page_bytes) ||
+        (!opts->storage_bytes && opts->ram_bytes < opts->page_bytes))
         return NULL;
     Store *s = reserve(sizeof(*s));
     if (!s) return NULL;
+    s->dir = s->fd = -1;
     s->ops = &methods;
     s->options = *opts;
     copy(s->domain, domain, sizeof(s->domain));
@@ -289,7 +449,10 @@ PUBLIC cc_cache *cc_create_paged(const cc_options *opts, const uint8_t domain[32
     uint64_t budget = opts->ram_bytes / opts->page_bytes;
     if (budget > max_record * opts->slots) budget = max_record * opts->slots;
     s->stats.ram_limit = budget * opts->page_bytes;
-    s->capacity = budget + max_record; /* prepare before evicting */
+    uint64_t disk = opts->storage_bytes / opts->page_bytes;
+    if (disk > max_record * opts->slots) disk = max_record * opts->slots;
+    s->stats.storage_limit = disk * opts->page_bytes;
+    s->capacity = (disk > budget ? disk : budget) + max_record; /* prepare before evicting */
     s->buckets = 256;
     while (s->buckets < s->capacity && s->buckets < 1048576) s->buckets *= 2;
     s->entries = reserve(opts->slots * sizeof(Entry *));
