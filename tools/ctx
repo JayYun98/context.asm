@@ -10,7 +10,7 @@ from ctx_admin import Config, migrate, scan
 
 
 def parser():
-    root = argparse.ArgumentParser(prog="ctx", description="Inspect context.asm checkpoints offline")
+    root = argparse.ArgumentParser(prog="ctx", description="Inspect checkpoints or monitor a running engine")
     commands = root.add_subparsers(dest="command", required=True)
     for name, help_text in [("inspect", "list keys and capacity; paged payloads stay on disk"),
                             ("verify", "validate every key and payload"),
@@ -27,6 +27,11 @@ def parser():
             sub.add_argument("--page-bytes", type=int, default=Config.page_bytes)
             sub.add_argument("--record-limit", type=int, default=Config.record_limit)
             sub.add_argument("--storage-bytes", type=int, default=Config.storage_bytes)
+    monitor = commands.add_parser("top", help="watch ctx-llama --paged --stats snapshots")
+    monitor.add_argument("source", type=Path, help="cache directory or ctx.stats.json")
+    monitor.add_argument("--once", action="store_true", help="print one snapshot and exit")
+    monitor.add_argument("--json", action="store_true", help="print one raw snapshot")
+    monitor.add_argument("--interval", type=float, default=0.5, help="refresh interval in seconds")
     return root
 
 
@@ -52,6 +57,9 @@ def report(result):
 def main():
     args = parser().parse_args()
     try:
+        if args.command == "top":
+            from ctx_top import top
+            return top(args)
         if args.command == "migrate":
             result = migrate(args.source, args.destination, args.to,
                              slots=args.slots, page_bytes=args.page_bytes,

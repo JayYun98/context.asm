@@ -53,6 +53,7 @@ paged: build/libcontext-paged.a build/libcontext-paged.so
 test-python: paged
 	PYTHONPATH=bindings/python python3 -B tests/test_bindings.py -v
 	PYTHONPATH=bindings/python python3 -B tests/test_admin.py -v
+	PYTHONPATH=bindings/python python3 -B tests/test_top.py -v
 
 test-rust: paged
 	cargo test --offline --manifest-path bindings/rust/Cargo.toml --target-dir build/rust
