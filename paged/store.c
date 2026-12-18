@@ -27,6 +27,7 @@ void pc_touch(Store *s, Page *p) {
 }
 
 static void evict_ram(Store *s, Page *p) {
+    pc_invalidate(s);
     unlink_ram(s, p);
     p->resident = 0;
     s->stats.ram_bytes -= s->options.page_bytes;
@@ -121,7 +122,7 @@ static unsigned destination(Store *s, const void *ids, uint64_t count) {
     return victim;
 }
 
-static Entry *best(Store *s, const void *ids, uint64_t count) {
+Entry *pc_best(Store *s, const void *ids, uint64_t count) {
     Entry *match = NULL;
     for (unsigned i = 0; i < s->options.slots; ++i) {
         Entry *e = s->entries[i];
@@ -243,6 +244,7 @@ static int publish(Store *s, Entry *e) {
         *s->status = rc;
         return rc;
     }
+    pc_invalidate(s);
     for (unsigned i = 0; i < s->options.slots; ++i) {
         if (!s->entries[i] || plan[i] == s->entries[i]) continue;
         if (!same(s->entries[i], tokens(e), e->count)) ++s->stats.evictions;
@@ -265,6 +267,7 @@ static uint64_t save(Store *s, const Record *record, int persist) {
         uint8_t *tmp = reserve(record->size + 8);
         if (!tmp) return 0;
         copy(tmp + 8, record, record->size);
+        pc_invalidate(s);
         clear_import(s);
         s->imported = (Record *)(tmp + 8);
         s->stats.ram_bytes += record->size;
@@ -334,7 +337,7 @@ PUBLIC int64_t cc_fork(cc_cache *cache, cc_span base, cc_span target, uint64_t b
         bytes > s->options.record_limit ||
         sizeof(Record) + 4 * target.count + bytes > s->options.record_limit ||
         !edits_valid(edits, count, bytes)) return -EINVAL;
-    Entry *src = best(s, base.ids, base.count);
+    Entry *src = pc_best(s, base.ids, base.count);
     if (!src || src->count != base.count) return -ENOENT;
     Entry *e = pc_entry(s, target.ids, target.count, bytes);
     if (!e) return -ENOMEM;
@@ -363,7 +366,7 @@ static int64_t flush_store(Store *s, const uint32_t *ids, uint64_t count) {
             if (save(s, s->imported, 1)) return *s->status;
             rc = *s->status ? *s->status : -ENOMEM;
         } else {
-            Entry *e = best(s, ids, count);
+            Entry *e = pc_best(s, ids, count);
             if (e && e->count == count) rc = s->fault;
         }
     }
@@ -373,7 +376,7 @@ static int64_t flush_store(Store *s, const uint32_t *ids, uint64_t count) {
 
 static Record *lookup(Store *s, const uint32_t *ids, uint64_t count) {
     ++s->stats.requests;
-    Entry *e = best(s, ids, count);
+    Entry *e = pc_best(s, ids, count);
     if (s->imported && s->imported->count <= count &&
         (!e || e->count <= s->imported->count) && imported_matches(s, ids, s->imported->count)) {
         *s->tier = CC_RAM;
@@ -428,7 +431,7 @@ static void close_store(Store *s) {
 
 static const Methods methods = {
     .close = close_store, .save = save, .lookup = lookup, .bind = pc_bind,
-    .flush = flush_store,
+    .flush = flush_store, .submit = pc_submit, .complete = pc_complete, .prefetch = pc_hint,
 };
 
 PUBLIC cc_cache *cc_create_paged(const cc_options *opts, const uint8_t domain[32]) {

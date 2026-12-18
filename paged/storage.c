@@ -144,6 +144,7 @@ static int reopen_store(Store *s) {
 }
 
 void pc_detach(Store *s) {
+    pc_close_io(s);
     finish(s->fd);
     finish(s->dir);
     s->dir = s->fd = -1;

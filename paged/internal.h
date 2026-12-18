@@ -3,10 +3,12 @@
 
 #include "paged.h"
 #include "platform.h"
+#include "io.h"
 
 typedef struct Store Store;
 typedef struct Page Page;
 typedef struct Entry Entry;
+typedef struct Pending Pending;
 typedef struct __attribute__((packed, may_alias)) {
     uint8_t magic[8];
     uint64_t size, count, bytes;
@@ -63,6 +65,8 @@ struct Store {
     Record *imported;
     int dir, fd, fault;
     uint64_t generation;
+    Pending *pending;
+    pc_ring *ring;
 };
 
 _Static_assert(offsetof(Store, options) == 32, "NASM backend header");
@@ -88,6 +92,12 @@ static inline uint64_t pages_for(Store *s, uint64_t n) {
 #define PUBLIC __attribute__((visibility("default")))
 
 uint64_t pc_hash(const void *, size_t);
+Entry *pc_best(Store *, const void *, uint64_t);
+void pc_invalidate(Store *);
+void pc_close_io(Store *);
+uint64_t pc_hint(Store *, const uint32_t *, uint64_t);
+uint64_t pc_submit(Store *, const uint32_t *, uint64_t);
+int64_t pc_complete(Store *, uint64_t);
 Entry *pc_entry(Store *, const void *, uint64_t, uint64_t);
 void pc_drop(Store *, Entry *);
 void pc_install(Store *, unsigned, Entry *);

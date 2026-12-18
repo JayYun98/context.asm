@@ -29,7 +29,8 @@ build/libcontext.so: build/libcontext.so.1
 
 PAGED_FLAGS := -std=c11 -D_GNU_SOURCE -I. -O3 -Wall -Wextra -Werror -ffreestanding \
 	-fno-stack-protector -fno-builtin -fPIC -fvisibility=hidden
-PAGED_OBJECTS := build/context.o build/pages.o build/paged-store.o build/paged-storage.o
+PAGED_OBJECTS := build/context.o build/pages.o build/paged-store.o build/paged-storage.o \
+	build/paged-async.o build/paged-io.o
 
 build/paged-%.o: paged/%.c paged.h context.h $(wildcard paged/*.h) | build
 	$(CC) $(PAGED_FLAGS) -c $< -o $@
@@ -58,6 +59,11 @@ test-paged: paged
 	LD_LIBRARY_PATH=build build/test-paged
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -I. tests/test_paged_disk.c build/libcontext-paged.a -o build/test-paged-disk
 	build/test-paged-disk
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -I. tests/test_paged_async.c build/libcontext-paged.a -o build/test-paged-async
+	build/test-paged-async
+
+build/test-paged-ring: tests/test_paged_async.c build/libcontext-paged.a
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -DREQUIRE_RING -static -I. $^ -o $@
 
 install: build/libcontext.a build/libcontext.so
 	install -Dm644 context.h "$(DESTDIR)$(INCLUDEDIR)/context.h"
