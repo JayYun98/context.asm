@@ -5,10 +5,15 @@ MODE := ram
 ifeq ($(FIXTURE),1)
 MODE := disk-fixture
 FLAGS := -DQ4_DISK -DQ4_FIXTURE
-else ifeq ($(Q4_DISK),1)
+else ifneq ($(filter 1,$(Q4_DISK) $(Q4_PAGED)),)
 MODE := disk
 FLAGS := -DQ4_DISK -I$(CURDIR)/
 DOMAIN := context.domain check-domain
+endif
+ifeq ($(Q4_PAGED),1)
+CORE := $(abspath ../build/libcontext-paged.a)
+MODE := $(subst disk,paged,$(MODE))
+FLAGS += -DQ4_PAGED
 endif
 OUT := build/$(MODE)
 BIN := $(OUT)/qwen35
@@ -35,9 +40,13 @@ $(MOCK): mock.asm context_q4.inc $(ENGINE)/serve_abi.inc $(CORE) $(DOMAIN) | $(O
 test: $(MOCK)
 	python3 -B test_abi.py $(MOCK) $(MODE)
 
-.PHONY: test-disk test-replay
+.PHONY: test-disk test-replay test-paged
 test-disk:
 	$(MAKE) FIXTURE=1 test all
+
+test-paged:
+	$(MAKE) -C .. paged
+	$(MAKE) FIXTURE=1 Q4_PAGED=1 test all
 
 test-replay:
 	python3 -B test_4090.py -v

@@ -88,14 +88,18 @@ for flag in ("disabled", "mtp", "other-model", "size-overflow", "alloc-failure")
 
 check([(b"abcdefgh!", 0), (b"abcdefgh?", 8)], "large")
 print("ABI OK: >128 MiB, allocation failure, A/B/A, whole checkpoints, suffix, FP16/32, sampling, bypasses")
-if mode in ("disk", "disk-fixture"):
+if mode in ("disk", "disk-fixture", "paged", "paged-fixture"):
     restart()
     print("Restart OK: A/B/A, extended A, original A; cold mock state, TOKEN frames and END")
     with tempfile.TemporaryDirectory(dir="build") as folder:
         check([(b"abcdefgh!", 0)], directory=folder)
         check([(b"abcdefgh?", 8)], directory=folder)
         check([(b"abcdefgh?", 0)], "chunk2", directory=folder)
-        record, = Path(folder).glob("ctx-*")
-        record.write_bytes(record.read_bytes()[:-1])
+        if mode.startswith("paged"):
+            record = Path(folder) / "ctx.pages"
+            record.write_bytes(b"")
+        else:
+            record, = Path(folder).glob("ctx-*")
+            record.write_bytes(record.read_bytes()[:-1])
         check([(b"abcdefgh?", 0)], "chunk2", directory=folder)
     print("FD 3 OK: restart restore, changed chunk size and truncated record fallback")

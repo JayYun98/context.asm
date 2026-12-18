@@ -99,7 +99,13 @@ test: all build/libexperts.so
 	python3 -B tests/test_async.py -v
 	python3 -B tests/test_experts.py -v
 
-.PHONY: integration
+.PHONY: integration integration-paged
+integration-paged: all paged
+	$(MAKE) -s -C llm-asm test test-disk
+	$(MAKE) -s -C llm-asm test-paged test-replay
+	PYTHONPATH=bindings/python Q4_PAGED=1 python3 -B tests/test_async_abi.py -v
+	PYTHONPATH=bindings/python python3 -B tests/test_paged_q4.py -v
+
 integration: all
 	$(MAKE) -s -C llm-asm test all test-scheduler
 	$(MAKE) -s -C llm-asm test-disk

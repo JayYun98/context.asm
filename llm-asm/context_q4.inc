@@ -161,8 +161,30 @@ q4_init:
     mov rsi,[q4_capacity]
     lea rsi,[rsi*4+80]
     add rsi,[q4_payload]
+%ifdef Q4_PAGED
+    ; 8 keys on disk, room for two full states in RAM. Round to 64 KiB
+    ; because tail pages occupy a full slot. Only the portable bytes
+    ; depend on Q4 layout, so the same domain works for either format.
+    extern cc_create_paged
+    sub rsp,48
+    mov qword [rsp],8
+    mov [rsp+8],rsi
+    mov qword [rsp+16],65536
+    lea rax,[rsi+65535]
+    and rax,-65536
+    shl rax,1
+    mov [rsp+24],rax
+    shl rax,2
+    mov [rsp+32],rax
+    mov qword [rsp+40],0
+    mov rdi,rsp
+    mov esi,q4_namespace
+    call cc_create_paged
+    add rsp,48
+%else
     mov edx,q4_namespace
     call cc_create
+%endif
     mov [q4_cache],rax
 %ifdef Q4_DISK
     test rax,rax
