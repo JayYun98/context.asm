@@ -196,10 +196,14 @@ class Cache:
             _check(self._lib.cc_status(handle) or -errno.ENOSPC)
         _check(self._lib.cc_status(handle))
 
-    def match(self, ids):
+    def match(self, ids, *, exact=False):
+        """Find the longest prefix, or require a complete key for saved logits."""
+        if type(exact) is not bool:
+            raise ValueError("exact must be a boolean")
         key, ptr = _ids(ids), N.Ptr()
         handle = self._handle()
-        result = self._lib.cc_borrow(handle, key, len(key), C.byref(ptr))
+        read = self._lib.cc_borrow_exact if exact else self._lib.cc_borrow
+        result = read(handle, key, len(key), C.byref(ptr))
         if not result.tokens:
             return None
         return Hit(result.tokens, C.string_at(ptr, result.bytes), TIERS[self._lib.cc_tier(handle)])

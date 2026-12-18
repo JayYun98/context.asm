@@ -151,6 +151,7 @@ extern "C" {
     fn cc_key_at(c: Raw, index: u64, key: *mut Span, bytes: *mut u64) -> i64;
     fn cc_put(c: Raw, ids: *const u32, count: u64, data: *const u8, bytes: u64) -> u64;
     fn cc_borrow(c: Raw, ids: *const u32, count: u64, ptr: *mut *const u8) -> Sizes;
+    fn cc_borrow_exact(c: Raw, ids: *const u32, count: u64, ptr: *mut *const u8) -> Sizes;
     fn cc_tier(c: Raw) -> u64;
     fn cc_fork(
         c: Raw,
@@ -330,11 +331,22 @@ impl Cache {
         Ok(())
     }
 
+    /// Borrow the longest matching prefix.
     pub fn lookup<'a>(&'a mut self, ids: &[u32]) -> Result<Option<Hit<'a>>> {
+        self.read(ids, false)
+    }
+
+    /// For full-prompt logits: never restore a shorter prefix.
+    pub fn lookup_exact<'a>(&'a mut self, ids: &[u32]) -> Result<Option<Hit<'a>>> {
+        self.read(ids, true)
+    }
+
+    fn read<'a>(&'a mut self, ids: &[u32], exact: bool) -> Result<Option<Hit<'a>>> {
         let key = span(ids)?;
         let mut ptr = ptr::null();
         let c = self.raw.as_ptr();
-        let result = unsafe { cc_borrow(c, key.ids, key.count, &mut ptr) };
+        let read = if exact { cc_borrow_exact } else { cc_borrow };
+        let result = unsafe { read(c, key.ids, key.count, &mut ptr) };
         if result.tokens == 0 {
             return Ok(None);
         }

@@ -22,6 +22,8 @@ class PythonClient(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             with Cache(DOMAIN, folder, CONFIG) as cache:
                 cache.put(KEY, PAYLOAD)
+                self.assertIsNone(cache.match(KEY + [2], exact=True))
+                self.assertEqual(cache.match(KEY, exact=True).payload, PAYLOAD)
                 hit = cache.match(KEY + [2])
                 self.assertEqual(hit.tokens, 3)
                 self.assertEqual(hit.tier, "ram")

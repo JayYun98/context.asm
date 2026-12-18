@@ -87,6 +87,8 @@ with Cache(bytes([29])*32, sys.argv[1], opts) as c:
         assert_eq!(view.domain(), DOMAIN);
         assert!(view.put(KEY, b"forbidden").is_err());
         want[4095..4098].copy_from_slice(b"X\0Y");
+        assert!(view.lookup_exact(&[1, 2, 9])?.is_none());
+        assert_eq!(view.lookup_exact(&[1, 2])?.unwrap().payload, want);
         assert_eq!(view.lookup(&[1, 2, 9])?.unwrap().payload, want);
     }
     python(

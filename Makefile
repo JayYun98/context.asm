@@ -1,8 +1,10 @@
 NASM ?= nasm
 LD ?= ld
 PREFIX ?= /usr/local
+BINDIR ?= $(PREFIX)/bin
 LIBDIR ?= $(PREFIX)/lib
 INCLUDEDIR ?= $(PREFIX)/include
+TOOLROOT = $(DESTDIR)$(LIBDIR)/context-asm
 .PHONY: all test demo install test-abi
 all: build/libcontext.a build/libcontext.so build/ctx-peer
 
@@ -87,6 +89,23 @@ install: build/libcontext.a build/libcontext.so
 	install -Dm644 build/libcontext.a "$(DESTDIR)$(LIBDIR)/libcontext.a"
 	install -Dm755 build/libcontext.so.1 "$(DESTDIR)$(LIBDIR)/libcontext.so.1"
 	ln -sfn libcontext.so.1 "$(DESTDIR)$(LIBDIR)/libcontext.so"
+
+.PHONY: install-paged install-tools
+install-paged: paged
+	install -Dm644 -t "$(DESTDIR)$(INCLUDEDIR)" context.h paged.h
+	install -Dm644 build/libcontext-paged.a "$(DESTDIR)$(LIBDIR)/libcontext-paged.a"
+	install -Dm755 build/libcontext-paged.so.1 "$(DESTDIR)$(LIBDIR)/libcontext-paged.so.1"
+	ln -sfn libcontext-paged.so.1 "$(DESTDIR)$(LIBDIR)/libcontext-paged.so"
+
+# Keep Python modules private. The same relative layout works with DESTDIR and
+# with an unprivileged PREFIX, without installing anything into site-packages.
+install-tools: install-paged
+	install -d "$(DESTDIR)$(BINDIR)" "$(TOOLROOT)/build"
+	install -Dm755 tools/ctx "$(TOOLROOT)/tools/ctx"
+	install -Dm644 -t "$(TOOLROOT)/tools" tools/ctx_*.py
+	install -Dm644 -t "$(TOOLROOT)/bindings/python/context_asm" bindings/python/context_asm/*.py
+	ln -sfn ../../libcontext-paged.so.1 "$(TOOLROOT)/build/libcontext-paged.so.1"
+	ln -srfn "$(TOOLROOT)/tools/ctx" "$(DESTDIR)$(BINDIR)/ctx"
 
 test-abi: build/libcontext.a build/libcontext.so
 	$(CC) -std=c11 -Wall -Wextra -Werror -I. tests/abi.c -Lbuild -lcontext -o build/test-abi

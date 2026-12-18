@@ -69,6 +69,7 @@ def library():
     bind("bind", U64, Ptr, U64, U64)
     bind("put", U64, Ptr, Ptr, U64, Ptr, U64)
     bind("borrow", Result, Ptr, Ptr, U64, C.POINTER(Ptr))
+    bind("borrow_exact", Result, Ptr, Ptr, U64, C.POINTER(Ptr))
     bind("tier", U64, Ptr)
     bind("status", I64, Ptr)
     bind("fork", I64, Ptr, Span, Span, U64, C.POINTER(Edit), U64)
