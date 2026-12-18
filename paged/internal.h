@@ -66,7 +66,7 @@ struct Store {
     uint8_t *arena;
     Page *oldest, *newest;
     Record *imported;
-    int dir, fd, fault;
+    int dir, fd, fault, readonly;
     uint64_t generation;
     Pending *pending;
     pc_ring *ring;

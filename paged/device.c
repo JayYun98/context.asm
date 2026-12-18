@@ -46,6 +46,7 @@ void pc_close_device(Store *s) {
 PUBLIC int64_t cc_set_device(cc_cache *cache, const cc_device *api) {
     Store *s = cache ? cc_backend_get(cache) : NULL;
     if (!s) return -EINVAL;
+    if (s->readonly) return -EROFS;
     Device *d = NULL;
     if (api) {
         uint64_t count = api->capacity / s->options.page_bytes;

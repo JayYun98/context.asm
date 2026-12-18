@@ -2,6 +2,7 @@
 #define CONTEXT_ASM_PAGED_H
 
 #include "context.h"
+#define CC_PAGED_ABI_VERSION 1u
 
 #ifdef __cplusplus
 extern "C" {
@@ -22,6 +23,7 @@ typedef struct {
 enum { CC_IO_AUTO = 0, CC_IO_WORKER = 1, CC_IO_RING = 2 };
 enum { CC_DEVICE = 3, CC_MIXED = 4 };
 
+uint32_t cc_paged_abi_version(void);
 cc_cache *cc_create_paged(const cc_options *, const uint8_t domain[CC_DOMAIN_BYTES]);
 
 typedef struct {
@@ -64,6 +66,21 @@ typedef struct {
 
 /* Snapshot only. Does not invalidate a borrowed pointer. */
 int64_t cc_metrics_read(cc_cache *, cc_metrics *);
+
+/* A shared read-only directory lock lasts until cc_destroy. The reader
+   opens existing files only, with zero retained RAM and no device. It
+   checks the catalog at open and validates payloads lazily on lookup. */
+typedef struct {
+    cc_options options;
+    uint8_t domain[CC_DOMAIN_BYTES];
+    uint64_t generation, entries;
+} cc_catalog;
+
+int64_t cc_open_catalog(int dirfd, cc_catalog *info, cc_cache **reader);
+
+/* Enumerate committed keys in catalog order, excluding staged imports.
+   The span is borrowed; copy the IDs before modifying the store. */
+int64_t cc_key_at(cc_cache *, uint64_t index, cc_span *key, uint64_t *bytes);
 
 #ifdef __cplusplus
 }

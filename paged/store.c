@@ -1,5 +1,12 @@
 #include "internal.h"
 
+_Static_assert(sizeof(cc_options) == 6 * 8 && sizeof(cc_metrics) == 34 * 8 &&
+               sizeof(cc_catalog) == 12 * 8, "paged ABI 1");
+
+PUBLIC uint32_t cc_paged_abi_version(void) {
+    return CC_PAGED_ABI_VERSION;
+}
+
 static unsigned bucket(Store *s, uint64_t hash) {
     return hash & (s->buckets - 1);
 }
@@ -261,6 +268,10 @@ static int publish(Store *s, Entry *e) {
 }
 
 static uint64_t save(Store *s, const Record *record, int persist) {
+    if (s->readonly) {
+        *s->status = -EROFS;
+        return 0;
+    }
     if (!persist && s->fd >= 0) {
         /* Unflushed peer imports must not change the directory. Reserve
            one complete, evictable staging record until explicit flush. */
@@ -338,6 +349,7 @@ PUBLIC int64_t cc_fork(cc_cache *cache, cc_span base, cc_span target, uint64_t b
         bytes > s->options.record_limit ||
         sizeof(Record) + 4 * target.count + bytes > s->options.record_limit ||
         !edits_valid(edits, count, bytes)) return -EINVAL;
+    if (s->readonly) return -EROFS;
     Entry *src = pc_best(s, base.ids, base.count);
     if (!src || src->count != base.count) return -ENOENT;
     Entry *e = pc_entry(s, target.ids, target.count, bytes);
@@ -361,6 +373,7 @@ PUBLIC int64_t cc_fork(cc_cache *cache, cc_span base, cc_span target, uint64_t b
 }
 
 static int64_t flush_store(Store *s, const uint32_t *ids, uint64_t count) {
+    if (s->readonly) return *s->status = -EROFS;
     int rc = -EINVAL;
     if (s->fd >= 0) {
         if (imported_matches(s, ids, count)) {
@@ -499,4 +512,17 @@ PUBLIC int64_t cc_metrics_read(cc_cache *cache, cc_metrics *out) {
     *out = s->stats;
     out->shared_pages = out->references - out->unique_pages;
     return 0;
+}
+
+PUBLIC int64_t cc_key_at(cc_cache *cache, uint64_t index, cc_span *key, uint64_t *bytes) {
+    Store *s = cache ? cc_backend_get(cache) : NULL;
+    if (!s || !key || !bytes) return -EINVAL;
+    for (unsigned i = 0; i < s->options.slots; ++i) {
+        Entry *e = s->entries[i];
+        if (!e || index--) continue;
+        *key = (cc_span){tokens(e), e->count};
+        *bytes = e->bytes;
+        return 0;
+    }
+    return -ENOENT;
 }

@@ -29,6 +29,8 @@ typedef struct {
 } Ref;
 
 _Static_assert(offsetof(Header, digest) == 64, "shared checksum offset");
+_Static_assert(sizeof(Header) == 104 && sizeof(Key) == 24 && sizeof(Ref) == 16,
+               "CTXPG001 catalog layout");
 
 static size_t key_bytes(uint64_t count) {
     return sizeof(Key) + ((count + 1) & ~1ull) * 4;
@@ -85,15 +87,13 @@ void pc_reclaim(Store *s, Page *p) {
        body(s, p) - s->arena, s->options.page_bytes, 0, 0);
 }
 
-static int load_index(Store *s, const Header *h, uint64_t n) {
-    if (!equal(h->magic, "CTXPG001", 8) || h->size != n || h->count > s->options.slots ||
-        h->digest != cc_backend_digest((const Record *)h)) return -EBADMSG;
+static int load_index(Store *s, const Header *h) {
     if (h->slots != s->options.slots || h->limit != s->options.record_limit ||
         h->page_bytes != s->options.page_bytes || h->storage != s->stats.storage_limit ||
         !equal(h->domain, s->domain, sizeof(h->domain))) return -EXDEV;
 
     const uint8_t *cur = (const uint8_t *)(h + 1);
-    const uint8_t *end = (const uint8_t *)h + n;
+    const uint8_t *end = (const uint8_t *)h + h->size;
     for (uint64_t i = 0; i < h->count; ++i) {
         if ((size_t)(end - cur) < sizeof(Key)) return -EBADMSG;
         const Key *key = (const Key *)cur;
@@ -128,18 +128,32 @@ static int load_index(Store *s, const Header *h, uint64_t n) {
     return 0;
 }
 
-static int reopen_store(Store *s) {
-    int fd = open_file(s->dir, INDEX, O_RDONLY);
-    if (fd < 0) return fd == -ENOENT ? 0 : fd;
+static int read_index(int dir, Header **out) {
+    int fd = open_file(dir, INDEX, O_RDONLY);
+    if (fd < 0) return fd;
     long n = os(__NR_lseek, fd, 0, SEEK_END, 0, 0, 0);
     int rc = -EBADMSG;
     if (n >= (long)sizeof(Header) && n <= (long)LIMIT) {
         Header *h = reserve(n);
         rc = h ? transfer(fd, h, n, 0, 0) : -ENOMEM;
-        if (!rc) rc = load_index(s, h, n);
-        release(h, n);
+        if (!rc && (!equal(h->magic, "CTXPG001", 8) || h->size != (uint64_t)n ||
+                    !h->generation || !h->count || h->count > h->slots ||
+                    h->slots > CC_MAX_SLOTS || !h->storage ||
+                    h->digest != cc_backend_digest((const Record *)h)))
+            rc = -EBADMSG;
+        if (rc) release(h, n);
+        else *out = h;
     }
     finish(fd);
+    return rc;
+}
+
+static int reopen_store(Store *s) {
+    Header *h;
+    int rc = read_index(s->dir, &h);
+    if (rc) return rc == -ENOENT ? 0 : rc;
+    rc = load_index(s, h);
+    release(h, h->size);
     return rc;
 }
 
@@ -154,6 +168,10 @@ void pc_detach(Store *s) {
 }
 
 uint64_t pc_bind(Store *s, uint64_t fd, uint64_t files) {
+    if (s->readonly) {
+        *s->status = -EROFS;
+        return 0;
+    }
     if (!files) {
         pc_detach(s);
         return 1;
@@ -183,6 +201,46 @@ uint64_t pc_bind(Store *s, uint64_t fd, uint64_t files) {
 failed:
     *s->status = rc;
     return 0;
+}
+
+PUBLIC int64_t cc_open_catalog(int fd, cc_catalog *info, cc_cache **reader) {
+    if (!reader) return -EINVAL;
+    *reader = NULL;
+    if (!info || fd < 0) return -EINVAL;
+    int dir = os(__NR_openat, fd, (long)".", O_DIRECTORY | O_RDONLY | O_CLOEXEC, 0, 0, 0);
+    if (dir < 0) return dir;
+    Header *h = NULL;
+    cc_cache *c = NULL;
+    int rc = os(__NR_flock, dir, LOCK_SH | LOCK_NB, 0, 0, 0, 0);
+    if (!rc) rc = read_index(dir, &h);
+    if (rc) goto done;
+    cc_options opts = {h->slots, h->limit, h->page_bytes, 0, h->storage, CC_IO_AUTO};
+    c = cc_create_paged(&opts, h->domain);
+    if (!c) {
+        rc = -ENOMEM;
+        goto done;
+    }
+    Store *s = cc_backend_get(c);
+    s->readonly = 1;
+    s->dir = dir;
+    dir = -1;
+    rc = load_index(s, h);
+    if (rc) goto done;
+    s->fd = open_file(s->dir, DATA, O_RDONLY);
+    if (s->fd < 0) {
+        rc = s->fd;
+        goto done;
+    }
+    info->options = opts;
+    copy(info->domain, h->domain, CC_DOMAIN_BYTES);
+    info->generation = h->generation;
+    info->entries = h->count;
+    *reader = c;
+done:
+    if (h) release(h, h->size);
+    if (rc && c) cc_destroy(c);
+    finish(dir);
+    return rc;
 }
 
 static int write_data(Store *s, Entry *e) {
