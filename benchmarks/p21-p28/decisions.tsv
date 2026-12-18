@@ -1,0 +1,2 @@
+ts	phase	decision	why	evidence	result
+2026-12-18T19:13:14Z	frame	Keep the v1 ABI and portable record	Avoid invalidating saved engine state while adding a paged layout	benchmarks/p21-p28/PLAN.md	base 5d0cdae; core tests pass
