@@ -61,7 +61,8 @@ with Cache(bytes([29])*32, sys.argv[1], opts) as c:
     {
         let mut store = Cache::open(&tmp.0, DOMAIN, config())?;
         assert!(Cache::inspect(&tmp.0).is_err());
-        assert!(store.submit(KEY)?);
+        assert!(!store.submit_exact(&[0xffffffff, 0, 7, 8])?);
+        assert!(store.submit_exact(KEY)?);
         assert_eq!(store.complete(true)?, Some(3));
         let hit = store.lookup(KEY)?.unwrap();
         assert_eq!(hit.tier, Tier::Ram);

@@ -26,6 +26,10 @@ enum { CC_DEVICE = 3, CC_MIXED = 4 };
 uint32_t cc_paged_abi_version(void);
 cc_cache *cc_create_paged(const cc_options *, const uint8_t domain[CC_DOMAIN_BYTES]);
 
+/* As cc_submit, but only for an exact page-store key. Pair this with
+   cc_borrow_exact when shorter prefixes cannot resume an engine. */
+uint64_t cc_submit_exact(cc_cache *, const uint32_t *ids, uint64_t count);
+
 typedef struct {
     uint64_t offset;
     uint64_t bytes;

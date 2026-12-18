@@ -118,7 +118,8 @@ size_t store::target(size_t count) const {
 
 void store::submit(const uint32_t *ids, size_t count) {
     if (!args.lookahead || !target(count)) return;
-    pending = cc_submit(cache, ids, target(count));
+    pending = args.boundary == "prompt" ? cc_submit_exact(cache, ids, count)
+                                        : cc_submit(cache, ids, target(count));
     if (!pending && args.options.io == CC_IO_RING) {
         cc_metrics m{};
         if (!cc_metrics_read(cache, &m) && m.ring_error)

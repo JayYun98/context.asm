@@ -38,6 +38,8 @@ static void check(uint64_t mode) {
     assert(!cc_destroy(c));
     c = attached(fd);
     assert(cc_prefetch(c, key, 3));
+    assert(!cc_submit_exact(c, key, 3));
+    assert(!stats(c).worker_reads && !stats(c).ring_reads);
     uint32_t ids[3];
     memcpy(ids, key, sizeof ids);
     assert(cc_submit(c, ids, 3));
@@ -67,7 +69,7 @@ static void check(uint64_t mode) {
     assert(cc_borrow(c, key, 3, &payload).bytes == BYTES && !memcmp(data, payload, BYTES));
     assert(!cc_destroy(c));
     c = attached(fd);
-    assert(cc_submit(c, key, 3));
+    assert(cc_submit_exact(c, key, 2));
     assert(cc_bind(c, 0, 0) && !cc_complete(c, 1));
     assert(cc_bind(c, fd, options.slots));
     assert(cc_submit(c, key, 3));

@@ -166,6 +166,7 @@ extern "C" {
     fn cc_import(c: Raw, data: *const u8, bytes: u64) -> u64;
     fn cc_flush(c: Raw, ids: *const u32, count: u64) -> i64;
     fn cc_submit(c: Raw, ids: *const u32, count: u64) -> u64;
+    fn cc_submit_exact(c: Raw, ids: *const u32, count: u64) -> u64;
     fn cc_complete(c: Raw, wait: u64) -> i64;
     fn cc_serve(c: Raw, fd: u64) -> i64;
     fn cc_fetch(c: Raw, fd: u64, ids: *const u32, count: u64) -> i64;
@@ -441,6 +442,11 @@ impl Cache {
     pub fn submit(&mut self, ids: &[u32]) -> Result<bool> {
         let key = span(ids)?;
         Ok(unsafe { cc_submit(self.raw.as_ptr(), key.ids, key.count) } != 0)
+    }
+
+    pub fn submit_exact(&mut self, ids: &[u32]) -> Result<bool> {
+        let key = span(ids)?;
+        Ok(unsafe { cc_submit_exact(self.raw.as_ptr(), key.ids, key.count) } != 0)
     }
 
     /// None means pending. Some(0) means idle, missed or discarded.

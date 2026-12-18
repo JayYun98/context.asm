@@ -66,7 +66,11 @@ static int start_worker(Store *s) {
 
 static Entry *candidate(Store *s, const uint32_t *ids, uint64_t count) {
     if (s->fd < 0 || !ids || !count || count > CC_MAX_TOKENS) return NULL;
-    return pc_best(s, ids, count);
+    Entry *e = pc_best(s, ids, count);
+    Record *r = s->imported;
+    if (e && r && e->count <= r->count && r->count <= count &&
+        equal(r->ids, ids, r->count * 4)) return NULL;
+    return e;
 }
 
 uint64_t pc_hint(Store *s, const uint32_t *ids, uint64_t count) {
@@ -83,11 +87,12 @@ uint64_t pc_hint(Store *s, const uint32_t *ids, uint64_t count) {
     return issued;
 }
 
-uint64_t pc_submit(Store *s, const uint32_t *ids, uint64_t count) {
+static uint64_t submit(Store *s, const uint32_t *ids, uint64_t count, int exact) {
     if (s->pending) return 0;
     Entry *e = candidate(s, ids, count);
     uint64_t staged = s->imported ? s->imported->size : 0;
-    if (!e || e->distinct * s->options.page_bytes + staged > s->stats.ram_limit) return 0;
+    if (!e || (exact && e->count != count) ||
+        e->distinct * s->options.page_bytes + staged > s->stats.ram_limit) return 0;
     size_t allocation = sizeof(Pending) + e->pages * sizeof(Page *);
     Pending *job = reserve(allocation);
     if (!job) return 0;
@@ -123,6 +128,15 @@ uint64_t pc_submit(Store *s, const uint32_t *ids, uint64_t count) {
     if (s->options.io != CC_IO_RING && !start_worker(s)) return 1;
     release_pending(s);
     return 0;
+}
+
+uint64_t pc_submit(Store *s, const uint32_t *ids, uint64_t count) {
+    return submit(s, ids, count, 0);
+}
+
+PUBLIC uint64_t cc_submit_exact(cc_cache *cache, const uint32_t *ids, uint64_t count) {
+    Store *s = cache ? cc_backend_get(cache) : NULL;
+    return s ? submit(s, ids, count, 1) : 0;
 }
 
 static int finish_worker(Pending *job, int wait) {

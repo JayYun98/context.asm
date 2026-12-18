@@ -79,6 +79,7 @@ def library():
     bind("import", U64, Ptr, Ptr, U64)
     bind("flush", I64, Ptr, Ptr, U64)
     bind("submit", U64, Ptr, Ptr, U64)
+    bind("submit_exact", U64, Ptr, Ptr, U64)
     bind("complete", I64, Ptr, U64)
     bind("prefetch", U64, Ptr, Ptr, U64)
     bind("fetch", I64, Ptr, C.c_int, Ptr, U64)

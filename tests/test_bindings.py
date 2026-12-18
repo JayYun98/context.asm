@@ -50,7 +50,8 @@ class PythonClient(unittest.TestCase):
                     offline.put(KEY, b"wrong")
                 self.assertEqual(ctx.exception.errno, errno.EROFS)
             with Cache(DOMAIN, folder, CONFIG) as cache:
-                self.assertTrue(cache.submit(KEY))
+                self.assertFalse(cache.submit(KEY + [8], exact=True))
+                self.assertTrue(cache.submit(KEY, exact=True))
                 status = cache.complete(False)
                 self.assertEqual(cache.complete() if status is None else status, len(KEY))
                 self.assertEqual(cache.match(KEY).tier, "ram")

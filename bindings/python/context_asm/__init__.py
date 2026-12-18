@@ -246,9 +246,12 @@ class Cache:
         key = _ids(ids)
         return bool(self._lib.cc_prefetch(self._handle(), key, len(key)))
 
-    def submit(self, ids):
+    def submit(self, ids, *, exact=False):
+        if type(exact) is not bool:
+            raise ValueError("exact must be a boolean")
         key = _ids(ids)
-        return bool(self._lib.cc_submit(self._handle(), key, len(key)))
+        read = self._lib.cc_submit_exact if exact else self._lib.cc_submit
+        return bool(read(self._handle(), key, len(key)))
 
     def complete(self, wait=True):
         """Return promoted tokens, zero if idle/discarded, None if pending."""
