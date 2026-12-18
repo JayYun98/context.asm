@@ -28,6 +28,10 @@ def parser():
             sub.add_argument("--page-bytes", type=int, default=Config.page_bytes)
             sub.add_argument("--record-limit", type=int, default=Config.record_limit)
             sub.add_argument("--storage-bytes", type=int, default=Config.storage_bytes)
+    plan = commands.add_parser("estimate", help="compare page sizes before migrating a store")
+    plan.add_argument("source", type=Path)
+    plan.add_argument("--page-bytes", type=int, nargs="+", default=[4096, 16384, 65536, 262144])
+    plan.add_argument("--json", action="store_true")
     cert = commands.add_parser("certify", help="check an engine with live token-by-token replay")
     cert.add_argument("binary", type=Path)
     cert.add_argument("model", type=Path)
@@ -85,6 +89,20 @@ def main():
         if args.command == "top":
             from ctx_top import top
             return top(args)
+        if args.command == "estimate":
+            from ctx_admin import estimate
+            result = estimate(args.source, args.page_bytes)
+            if args.json:
+                print(json.dumps(result))
+                return
+            print(f"{result['checkpoints']:,} checkpoints    {result['logical_bytes']:,} payload bytes")
+            print("Page KiB      Unique / refs       Data bytes    Index bytes        Total bytes")
+            for r in result["candidates"]:
+                note = "index too large" if not r["fits_index"] else (
+                    "smallest store" if r["page_bytes"] == result["page_bytes_for_min_size"] else "")
+                print(f"{r['page_bytes']//1024:8} {r['unique_pages']:10,} / {r['references']:<9,}"
+                      f"{r['storage_bytes']:13,} {r['index_bytes']:14,} {r['total_bytes']:18,}  {note}".rstrip())
+            return
         if args.command == "migrate":
             result = migrate(args.source, args.destination, args.to,
                              slots=args.slots, page_bytes=args.page_bytes,

@@ -50,6 +50,20 @@ class Admin(unittest.TestCase):
         self.assertEqual(hashes(original), hashes(back))
         self.assertEqual(hashes(original), hashes(self.invoke("verify", self.v1)))
 
+    def test_estimates_match_both_real_catalogs(self):
+        params = ("--page-bytes", "4096", "16384")
+        plan = self.invoke("estimate", self.v1, *params)
+        self.assertEqual(plan["page_bytes_for_min_size"], 4096)
+        self.assertEqual(plan["candidates"][0]["cross_key_pages"], 1)
+        for row, dest in zip(plan["candidates"], (self.pages, self.back)):
+            result = self.invoke("migrate", self.v1, dest, "--to", "paged",
+                                 "--page-bytes", str(row["page_bytes"]))
+            self.assertEqual(result["storage_bytes"], row["storage_bytes"])
+            self.assertEqual((dest / "ctx.index").stat().st_size, row["index_bytes"])
+            replay = self.invoke("estimate", dest, *params)
+            self.assertEqual(replay["candidates"], plan["candidates"])
+        self.invoke("estimate", self.pages, "--page-bytes", "12345", ok=False)
+
     def test_abort_without_partial_destination(self):
         self.migrate("--storage-bytes", "8192", ok=False)
         self.assertFalse(self.pages.exists())
@@ -81,6 +95,7 @@ class Admin(unittest.TestCase):
             data.write(b"!")
         self.invoke("inspect", self.pages)
         self.invoke("verify", self.pages, ok=False)
+        self.invoke("estimate", self.pages, ok=False)
         self.invoke("migrate", self.pages, self.back, "--to", "v1", ok=False)
         self.assertFalse(self.back.exists())
 

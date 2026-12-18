@@ -83,6 +83,43 @@ def scan(path, *, verify, include_ids=False, consume=None):
     return report
 
 
+def estimate(path, page_sizes):
+    """Estimate fresh CTXPG001 layouts from a single verified pass over the source."""
+    sizes = sorted(set(page_sizes))
+    if not sizes or any(n < 4096 or n > 1048576 or n & (n - 1) for n in sizes):
+        raise ValueError("choose powers of two between 4096 and 1048576 bytes")
+    pages = {size: set() for size in sizes}
+    refs = dict.fromkeys(sizes, 0)
+    separate = dict.fromkeys(sizes, 0)
+
+    def count(index, record, raw):
+        data = memoryview(record.payload)
+        for size in sizes:
+            offsets = range(0, len(data), size)
+            per_key = {hashlib.sha256(data[i:i + size]).digest() for i in offsets}
+            pages[size].update(per_key)
+            separate[size] += len(per_key)
+            refs[size] += len(offsets)
+
+    source = scan(path, verify=True, consume=count)
+    keys = source["entries"]
+    # CTXPG001: fixed header, key headers and 8-byte aligned token arrays.
+    fixed = 104 + sum(24 + 8 * ((e["tokens"] + 1) // 2) for e in keys)
+    candidates = []
+    for size in sizes:
+        unique = len(pages[size])
+        index = fixed + 16 * refs[size]
+        candidates.append(dict(page_bytes=size, references=refs[size], unique_pages=unique,
+                               cross_key_pages=separate[size] - unique,
+                               repeated_pages=refs[size] - separate[size],
+                               storage_bytes=size * unique, index_bytes=index,
+                               total_bytes=size * unique + index, fits_index=index <= 256 << 20))
+    valid = [r for r in candidates if r["fits_index"]]
+    best = min(valid, key=lambda r: (r["total_bytes"], r["references"])) if valid else None
+    return dict(checkpoints=len(keys), logical_bytes=source["logical_bytes"],
+                page_bytes_for_min_size=best["page_bytes"] if best else None, candidates=candidates)
+
+
 def _sync(path):
     fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:

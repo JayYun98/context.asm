@@ -95,12 +95,15 @@ Close the writer first. Use `ctx top` with a live writer instead. The examples b
 ```sh
 tools/ctx inspect build/branch-test --json
 tools/ctx verify build/branch-test
+tools/ctx estimate build/branch-test --page-bytes 4096 16384 65536
 tools/ctx migrate build/branch-test build/portable --to v1
 tools/ctx migrate build/portable build/repacked --to paged --page-bytes 16384
 tools/ctx verify build/repacked
 ```
 
 `inspect` reads a paged catalog without loading payloads. For a v1 file or folder it reads the full records. Add `--ids` only when you need prompt token IDs. `verify` reads every page and computes SHA-256 for each complete exported record. Neither operation validates engine tensor semantics.
+
+`estimate` verifies the source and compares fresh layouts without writing them. It holds SHA-256 fingerprints for the distinct pages at each candidate size. `--json` separates repetition within a record from sharing across keys. The smallest store minimizes page slots plus catalog bytes. The estimate excludes filesystem overhead, temporary space and retired extents. It does not predict latency.
 
 `migrate` writes a temporary sibling, closes it, reopens it, and compares the set of record hashes. It publishes the new directory with Linux `renameat2(RENAME_NOREPLACE)`. If the destination already exists, a source is corrupt, or a key would be evicted, migration fails. Keep the source until your engine has reopened the new store. Default target settings match [ctx-llama](../llama-cpp/README.md#keep-a-and-b-in-memory). Set `--slots`, `--record-limit`, `--page-bytes` and `--storage-bytes` to match a different engine.
 
