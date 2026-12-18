@@ -105,6 +105,10 @@ int main(void) {
     assert(fd >= 0 && pwrite(fd, "X", 1, 8) == 1 && !close(fd));
     c = open_pool(dir);
     assert(!cc_match(c, a, 2, changed, N).tokens && stats(c).rejected == 1);
+    cc_edit damaged = {42, 1, original};
+    assert(cc_fork(c, (cc_span){a,2}, (cc_span){b,4}, N, &damaged, 1) == -EBADMSG);
+    assert(stats(c).checkpoints == 2 && stats(c).written_bytes == 0);
+    assert(stats(c).ram_bytes <= opt.ram_bytes);
     assert(!cc_destroy(c));
     fd = openat(dir, "ctx.index", O_RDWR);
     assert(fd >= 0 && !ftruncate(fd, 96) && !close(fd));

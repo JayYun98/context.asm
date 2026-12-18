@@ -275,27 +275,39 @@ static uint64_t save(Store *s, const Record *record, int persist) {
     if (!persist && s->fd >= 0) {
         /* Unflushed peer imports must not change the directory. Reserve
            one complete, evictable staging record until explicit flush. */
-        if (record->size > s->stats.ram_limit) return 0;
+        if (record->size > s->stats.ram_limit) {
+            *s->status = -ENOSPC;
+            return 0;
+        }
         uint8_t *tmp = reserve(record->size + 8);
-        if (!tmp) return 0;
+        if (!tmp) {
+            *s->status = -ENOMEM;
+            return 0;
+        }
         copy(tmp + 8, record, record->size);
         pc_invalidate(s);
         clear_import(s);
         s->imported = (Record *)(tmp + 8);
         s->stats.ram_bytes += record->size;
         pc_trim(s);
+        *s->status = s->fault;
         return 1;
     }
     const uint8_t *ids = (const uint8_t *)record + sizeof(*record);
     const uint8_t *ptr = ids + 4 * record->count;
     Entry *e = pc_entry(s, ids, record->count, record->bytes);
-    if (!e) return 0;
+    if (!e) {
+        *s->status = -ENOMEM;
+        return 0;
+    }
     uint64_t left = record->bytes;
     for (uint64_t i = 0; i < e->pages; ++i) {
         uint64_t bytes = left < s->options.page_bytes ? left : s->options.page_bytes;
         Page *p = intern(s, ptr, bytes);
         if (!p) {
             pc_drop(s, e);
+            pc_trim(s);
+            *s->status = -ENOMEM;
             return 0;
         }
         append(e, i, p);
@@ -318,7 +330,7 @@ static int edits_valid(const cc_edit *edits, uint64_t count, uint64_t bytes) {
 }
 
 static Page *edited_page(Store *s, Page *p, uint64_t start, uint64_t bytes,
-                         const cc_edit *edits, uint64_t count, uint64_t *cursor) {
+                         const cc_edit *edits, uint64_t count, uint64_t *cursor, int *error) {
     uint64_t end = start + bytes;
     if (p && p->bytes == bytes && (*cursor == count || edits[*cursor].offset >= end)) {
         ++p->refs;
@@ -326,8 +338,15 @@ static Page *edited_page(Store *s, Page *p, uint64_t start, uint64_t bytes,
     }
     uint8_t *dst = (uint8_t *)s->scratch;
     uint64_t keep = p ? (p->bytes < bytes ? p->bytes : bytes) : 0;
-    if (keep && pc_load(s, p)) return NULL;
-    if (keep) copy(dst, body(s, p), keep);
+    if (keep) {
+        int rc = pc_load(s, p);
+        if (rc) {
+            ++s->stats.rejected;
+            *error = rc;
+            return NULL;
+        }
+        copy(dst, body(s, p), keep);
+    }
     for (uint64_t i = keep; i < bytes; ++i) dst[i] = 0;
     while (*cursor < count && edits[*cursor].offset < end) {
         const cc_edit *r = &edits[*cursor];
@@ -360,10 +379,13 @@ PUBLIC int64_t cc_fork(cc_cache *cache, cc_span base, cc_span target, uint64_t b
         uint64_t n = bytes - pos;
         if (n > s->options.page_bytes) n = s->options.page_bytes;
         Page *old = i < src->pages ? src->part[i] : NULL;
-        Page *part = edited_page(s, old, pos, n, edits, count, &cursor);
+        int error = -ENOMEM;
+        Page *part = edited_page(s, old, pos, n, edits, count, &cursor, &error);
         if (!part) {
             pc_drop(s, e);
-            return -ENOMEM;
+            pc_trim(s);
+            *s->status = error;
+            return error;
         }
         append(e, i, part);
     }
