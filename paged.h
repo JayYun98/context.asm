@@ -1,0 +1,44 @@
+#ifndef CONTEXT_ASM_PAGED_H
+#define CONTEXT_ASM_PAGED_H
+
+#include "context.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Opt in with cc_create_paged; use the normal context.h calls thereafter.
+   All capacities are bytes. Payload budgets exclude keys, metadata and
+   transient engine/validation buffers. Zero storage bytes disables files. */
+typedef struct {
+    uint64_t slots;          /* 1..CC_MAX_SLOTS, including file-only entries */
+    uint64_t record_limit;   /* same envelope limit as cc_create */
+    uint64_t page_bytes;     /* power of two, 4096..1048576 */
+    uint64_t ram_bytes;
+    uint64_t storage_bytes;
+    uint64_t io;
+} cc_options;
+
+enum { CC_IO_AUTO = 0, CC_IO_WORKER = 1, CC_IO_RING = 2 };
+enum { CC_DEVICE = 3, CC_MIXED = 4 };
+
+cc_cache *cc_create_paged(const cc_options *, const uint8_t domain[CC_DOMAIN_BYTES]);
+
+typedef struct {
+    uint64_t checkpoints, logical_bytes, references, unique_pages;
+    uint64_t ram_bytes, storage_bytes, device_bytes;
+    uint64_t ram_limit, storage_limit, device_limit;
+    uint64_t requests, misses, ram_hits, file_hits, device_hits, mixed_hits;
+    uint64_t reused_tokens, captures, forks, shared_pages, evictions;
+    uint64_t read_bytes, written_bytes, uploads, downloads, rejected;
+    uint64_t ring_reads, worker_reads, discarded;
+    int64_t ring_error;
+} cc_metrics;
+
+/* Snapshot only. Does not invalidate a borrowed pointer. */
+int64_t cc_metrics_read(cc_cache *, cc_metrics *);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

@@ -77,6 +77,15 @@ cc_import:
     call digest
     cmp [r13+Record.digest],rax
     jne .bad
+    mov rdi,[r12+Cache.pager]
+    test rdi,rdi
+    jz .ordinary
+    mov rsi,r13
+    xor edx,edx
+    mov rax,[rdi+Backend.ops]
+    call [rax+Methods.save]
+    leave_fn
+.ordinary:
     mov rdi,r12
     mov rsi,r13
     call install

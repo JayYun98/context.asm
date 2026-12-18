@@ -27,6 +27,32 @@ build/libcontext.so.1: build/context.o
 build/libcontext.so: build/libcontext.so.1
 	ln -sfn libcontext.so.1 $@
 
+PAGED_FLAGS := -std=c11 -D_GNU_SOURCE -I. -O3 -Wall -Wextra -Werror -ffreestanding \
+	-fno-stack-protector -fno-builtin -fPIC -fvisibility=hidden
+PAGED_OBJECTS := build/context.o build/pages.o build/paged-store.o
+
+build/paged-%.o: paged/%.c paged.h context.h $(wildcard paged/*.h) | build
+	$(CC) $(PAGED_FLAGS) -c $< -o $@
+
+build/pages.o: paged/pages.asm | build
+	$(NASM) -Wall -Werror -f elf64 $< -o $@
+
+build/libcontext-paged.a: $(PAGED_OBJECTS)
+	$(AR) rcs $@ $^
+
+build/libcontext-paged.so.1: $(PAGED_OBJECTS)
+	$(LD) -shared -soname libcontext-paged.so.1 -Bsymbolic -z defs -z noexecstack -o $@ $^
+
+build/libcontext-paged.so: build/libcontext-paged.so.1
+	ln -sfn libcontext-paged.so.1 $@
+
+.PHONY: paged test-paged
+paged: build/libcontext-paged.a build/libcontext-paged.so
+
+test-paged: paged
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -I. tests/test_paged.c -Lbuild -lcontext-paged -o build/test-paged
+	LD_LIBRARY_PATH=build build/test-paged
+
 install: build/libcontext.a build/libcontext.so
 	install -Dm644 context.h "$(DESTDIR)$(INCLUDEDIR)/context.h"
 	install -Dm644 build/libcontext.a "$(DESTDIR)$(LIBDIR)/libcontext.a"

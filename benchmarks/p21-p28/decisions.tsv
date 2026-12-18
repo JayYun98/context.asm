@@ -1,2 +1,4 @@
 ts	phase	decision	why	evidence	result
 2026-12-18T19:13:14Z	frame	Keep the v1 ABI and portable record	Avoid invalidating saved engine state while adding a paged layout	benchmarks/p21-p28/PLAN.md	base 5d0cdae; core tests pass
+2026-12-18T19:16:54Z	ABI	Route the optional paged build through private NASM hooks	Keep the public codec, plain builds and peer protocol intact	src/context.asm	18 baseline checks green; paged consumer red before implementation
+2026-12-18T19:19:36Z	P21	Share immutable payload pages by content	Keep exact byte comparisons even when the hash matches	tests/test_paged.c	8 refs use 3 pages; rollback, LRU, v1 export and UBSan pass

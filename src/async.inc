@@ -1,6 +1,7 @@
 global cc_submit, cc_complete
 
 cc_submit:
+    paged_dispatch submit
     xor eax,eax
     cmp qword [rdi+Cache.worker],0
     jne .ret
@@ -101,6 +102,7 @@ discard_worker:
     ret
 
 cc_complete:
+    paged_dispatch complete
     xor eax,eax
     cmp qword [rdi+Cache.worker],0
     je .ret

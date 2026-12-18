@@ -22,6 +22,7 @@ struc Cache
     .stale:     resq 1
     .temp:      resb 48
     .path:      resb 32
+    .pager:     resq 1
 endstruc
 
 struc Record
@@ -36,6 +37,37 @@ endstruc
 %define MAGIC 'CTXASM01'
 %define MAX_IDS 1048576
 %define FIRST Cache_size+8
+
+; Private optional store. The freestanding backend lives in the paged
+; build only. No references to external symbols in the NASM core.
+struc Backend
+    .ops:       resq 1
+    .scratch:   resq 1
+    .status:    resq 1
+    .tier:      resq 1
+endstruc
+struc Methods
+    .close:     resq 1
+    .save:      resq 1
+    .lookup:    resq 1
+    .bind:      resq 1
+    .flush:     resq 1
+    .submit:    resq 1
+    .complete:  resq 1
+    .prefetch:  resq 1
+endstruc
+
+%macro paged_dispatch 1
+    mov rax,[rdi+Cache.pager]
+    test rax,rax
+    jz %%ordinary
+    mov r11,[rax+Backend.ops]
+    cmp qword [r11+Methods.%1],0
+    je %%ordinary
+    mov rdi,rax
+    jmp [r11+Methods.%1]
+%%ordinary:
+%endmacro
 
 %macro enter_fn 0
     push rbx
@@ -62,6 +94,22 @@ cc_abi_version:
 cc_record_version:
     mov eax,1
     ret
+
+global cc_backend_attach:hidden, cc_backend_get:hidden, cc_backend_digest:hidden
+cc_backend_attach:
+    mov [rdi+Cache.pager],rsi
+    mov rax,[rdi+Cache.scratch]
+    mov [rsi+Backend.scratch],rax
+    lea rax,[rdi+Cache.status]
+    mov [rsi+Backend.status],rax
+    lea rax,[rdi+Cache.tier]
+    mov [rsi+Backend.tier],rax
+    ret
+cc_backend_get:
+    mov rax,[rdi+Cache.pager]
+    ret
+cc_backend_digest:
+    jmp digest
 
 cc_create:
     lea rax,[rdi-1]
@@ -113,7 +161,18 @@ cc_create:
     ret
 
 cc_destroy:
+    mov rax,[rdi+Cache.pager]
+    test rax,rax
+    jz .ordinary
+    push rdi
+    mov rdi,rax
+    mov rax,[rdi+Backend.ops]
+    call [rax+Methods.close]
+    pop rdi
+    jmp .release
+.ordinary:
     call discard_worker
+.release:
     mov rsi,[rdi+Cache.size]
     mov eax,11
     syscall
@@ -240,6 +299,15 @@ save_record:
     mov rdi,r13
     call digest
     mov [r13+Record.digest],rax
+    mov rdi,[r12+Cache.pager]
+    test rdi,rdi
+    jz .ordinary
+    mov rsi,r13
+    mov edx,1
+    mov rax,[rdi+Backend.ops]
+    call [rax+Methods.save]
+    leave_fn
+.ordinary:
     mov rdi,r12
     mov rsi,r13
     call install

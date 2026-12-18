@@ -2,6 +2,7 @@ global cc_bind, cc_prefetch, cc_schedule
 
 ; The caller owns a dedicated directory fd until detach. One writer per dir.
 cc_bind:
+    paged_dispatch bind
     cmp rdx,1024
     ja .bad
     test rdx,rdx
@@ -354,6 +355,7 @@ read_verified:
 
 ; Resolve the best complete prefix across both tiers.
 resolve:
+    paged_dispatch lookup
     enter_fn
     mov r12,rdi
     mov r13,rsi
@@ -395,6 +397,7 @@ resolve:
 
 ; Submit a kernel read-ahead hint without blocking on payload validation.
 cc_prefetch:
+    paged_dispatch prefetch
     enter_fn
     mov r12,rdi
     mov r13,rsi
@@ -454,6 +457,7 @@ cc_schedule:
 ; Persist an explicit RAM checkpoint, e.g. after a peer fetch.
 global cc_flush
 cc_flush:
+    paged_dispatch flush
     enter_fn
     mov r12,rdi
     mov r13,rdx
