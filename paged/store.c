@@ -158,6 +158,71 @@ static uint64_t save(Store *s, const Record *record, int persist) {
     return !publish(s, e);
 }
 
+static int edits_valid(const cc_edit *edits, uint64_t count, uint64_t bytes) {
+    if (count > bytes || (count && !edits)) return 0;
+    uint64_t end = 0;
+    for (uint64_t i = 0; i < count; ++i) {
+        const cc_edit *r = &edits[i];
+        if (!r->data || !r->bytes || r->offset < end || r->offset >= bytes ||
+            r->bytes > bytes - r->offset) return 0;
+        end = r->offset + r->bytes;
+    }
+    return 1;
+}
+
+static Page *edited_page(Store *s, Page *p, uint64_t start, uint64_t bytes,
+                         const cc_edit *edits, uint64_t count, uint64_t *cursor) {
+    uint64_t end = start + bytes;
+    if (p && p->bytes == bytes && (*cursor == count || edits[*cursor].offset >= end)) {
+        ++p->refs;
+        return p;
+    }
+    uint8_t *dst = (uint8_t *)s->scratch;
+    uint64_t keep = p ? (p->bytes < bytes ? p->bytes : bytes) : 0;
+    if (keep) copy(dst, body(s, p), keep);
+    for (uint64_t i = keep; i < bytes; ++i) dst[i] = 0;
+    while (*cursor < count && edits[*cursor].offset < end) {
+        const cc_edit *r = &edits[*cursor];
+        uint64_t lo = r->offset > start ? r->offset : start;
+        uint64_t hi = r->offset + r->bytes;
+        if (hi > end) hi = end;
+        copy(dst + (lo - start), (const uint8_t *)r->data + (lo - r->offset), hi - lo);
+        if (hi < r->offset + r->bytes) break;
+        ++*cursor;
+    }
+    return intern(s, dst, bytes);
+}
+
+PUBLIC int64_t cc_fork(cc_cache *cache, cc_span base, cc_span target, uint64_t bytes,
+                       const cc_edit *edits, uint64_t count) {
+    Store *s = cache ? cc_backend_get(cache) : NULL;
+    if (!s || !base.ids || !target.ids || !base.count || base.count > CC_MAX_TOKENS ||
+        !target.count || target.count > CC_MAX_TOKENS || !bytes ||
+        bytes > s->options.record_limit ||
+        sizeof(Record) + 4 * target.count + bytes > s->options.record_limit ||
+        !edits_valid(edits, count, bytes)) return -EINVAL;
+    Entry *src = best(s, base.ids, base.count);
+    if (!src || src->count != base.count) return -ENOENT;
+    Entry *e = begin_entry(s, target.ids, target.count, bytes);
+    if (!e) return -ENOMEM;
+    uint64_t cursor = 0;
+    for (uint64_t i = 0; i < e->pages; ++i) {
+        uint64_t pos = i * s->options.page_bytes;
+        uint64_t n = bytes - pos;
+        if (n > s->options.page_bytes) n = s->options.page_bytes;
+        Page *old = i < src->pages ? src->part[i] : NULL;
+        Page *part = edited_page(s, old, pos, n, edits, count, &cursor);
+        if (!part) {
+            discard(s, e);
+            return -ENOMEM;
+        }
+        append(e, i, part);
+    }
+    int rc = publish(s, e);
+    if (!rc) ++s->stats.forks;
+    return rc;
+}
+
 static Record *lookup(Store *s, const uint32_t *ids, uint64_t count) {
     ++s->stats.requests;
     Entry *e = best(s, ids, count);

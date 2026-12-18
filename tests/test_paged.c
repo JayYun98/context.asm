@@ -1,5 +1,6 @@
 #include "paged.h"
 #include <assert.h>
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -75,8 +76,38 @@ static void pressure(void) {
     assert(!cc_destroy(c));
 }
 
+static void branching(void) {
+    cc_options o = options;
+    o.ram_bytes = 9 * PAGE;
+    cc_cache *c = cc_create_paged(&o, domain);
+    uint8_t before[5 * PAGE] = {0}, after[sizeof before + 8] = {0};
+    for (unsigned i = 0; i < 5; ++i) before[i * PAGE] = i + 1;
+    memcpy(after, before, sizeof before);
+    cc_span parent = {key, 2}, child = {key, 3};
+    const cc_edit changes[] = {{PAGE-1, 3, "a\0c"}, {PAGE+9, 2, "de"}, {4*PAGE+12, 1, "f"}};
+    for (size_t i = 0; i < 3; ++i)
+        memcpy(after + changes[i].offset, changes[i].data, changes[i].bytes);
+    assert(c && cc_put(c, key, 2, before, sizeof before));
+    assert(cc_fork(c, child, parent, sizeof before, NULL, 0) == -ENOENT);
+    assert(!cc_fork(c, parent, child, sizeof after, changes, 3));
+    assert(stats(c).references == 11 && stats(c).unique_pages == 9);
+    verify(c, key, 4, 3, after, sizeof after);
+    verify(c, key, 2, 2, before, sizeof before);
+    cc_edit bad[] = {{10, 3, "abc"}, {12, 3, "def"}};
+    assert(cc_fork(c, child, child, 14, bad, 2) == -EINVAL);
+    bad[1].offset = UINT64_MAX;
+    assert(cc_fork(c, child, child, 15, bad, 2) == -EINVAL);
+    verify(c, key, 4, 3, after, sizeof after);
+    assert(!cc_fork(c, child, child, PAGE + 1, NULL, 0));
+    verify(c, key, 4, 3, after, PAGE + 1);
+    verify(c, key, 2, 2, before, sizeof before);
+    assert(stats(c).forks == 2 && stats(c).unique_pages == 7);
+    assert(!cc_destroy(c));
+}
+
 int main(void) {
     sharing();
     pressure();
-    puts("paged: shared full and tail pages, replacement and v1 export OK");
+    branching();
+    puts("paged: sharing, pressure, COW fork and v1 export OK");
 }

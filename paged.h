@@ -25,6 +25,18 @@ enum { CC_DEVICE = 3, CC_MIXED = 4 };
 cc_cache *cc_create_paged(const cc_options *, const uint8_t domain[CC_DOMAIN_BYTES]);
 
 typedef struct {
+    uint64_t offset;
+    uint64_t bytes;
+    const void *data;
+} cc_edit;
+
+/* Create a new independent key from an exact base. Edits are ordered,
+   non-overlapping and within the new length. Unwritten growth is zero.
+   The old key may be the same as the new one. Return zero or a negative errno. */
+int64_t cc_fork(cc_cache *, cc_span base, cc_span target, uint64_t bytes,
+                const cc_edit *edits, uint64_t edit_count);
+
+typedef struct {
     uint64_t checkpoints, logical_bytes, references, unique_pages;
     uint64_t ram_bytes, storage_bytes, device_bytes;
     uint64_t ram_limit, storage_limit, device_limit;
