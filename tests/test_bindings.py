@@ -1,0 +1,104 @@
+"""Behavior of the Python owner wrapper, including the real socket ABI."""
+from concurrent.futures import ThreadPoolExecutor
+import errno
+from pathlib import Path
+import socket
+import struct
+import tempfile
+import unittest
+
+from context_asm import Cache, Config, Record
+
+
+DOMAIN = bytes(range(32))
+CONFIG = Config(slots=4, page_bytes=4096, record_limit=32768, ram_bytes=32768,
+                storage_bytes=65536)
+KEY = [0xFFFFFFFF, 0, 37]
+PAYLOAD = bytes(range(256)) * 32 + b"\0test"
+
+
+class PythonClient(unittest.TestCase):
+    def test_fork_export_restart(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with Cache(DOMAIN, folder, CONFIG) as cache:
+                cache.put(KEY, PAYLOAD)
+                hit = cache.match(KEY + [2])
+                self.assertEqual(hit.tokens, 3)
+                self.assertEqual(hit.tier, "ram")
+                cache.fork(KEY, KEY + [2], len(PAYLOAD), [(4095, b"\0m")])
+                # The original's 4 KiB pages are identical, and the child
+                # still references its unchanged five-byte tail.
+                self.assertEqual(cache.metrics()["shared_pages"], 2)
+                self.assertEqual(Record.decode(cache.export(KEY)).payload, PAYLOAD)
+                with self.assertRaises(BlockingIOError):
+                    Cache.inspect(folder)
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    with self.assertRaises(RuntimeError):
+                        pool.submit(cache.match, KEY).result()
+            self.assertEqual(hit.payload, PAYLOAD)
+            cache.close()
+            with self.assertRaises(RuntimeError):
+                cache.metrics()
+            with Cache.inspect(folder) as offline:
+                self.assertEqual(offline.generation, 2)
+                self.assertEqual(len(offline.entries()), 2)
+                expected = PAYLOAD[:4095] + b"\0m" + PAYLOAD[4097:]
+                self.assertEqual(offline.match(KEY + [2]).payload, expected)
+                with self.assertRaises(OSError) as ctx:
+                    offline.put(KEY, b"wrong")
+                self.assertEqual(ctx.exception.errno, errno.EROFS)
+            with Cache(DOMAIN, folder, CONFIG) as cache:
+                self.assertTrue(cache.submit(KEY))
+                status = cache.complete(False)
+                self.assertEqual(cache.complete() if status is None else status, len(KEY))
+                self.assertEqual(cache.match(KEY).tier, "ram")
+
+    def test_errors(self):
+        for conf in (Config(io="noop"), Config(page_bytes=5012), Config(slots=-1),
+                     Config(ram_bytes=1 << 64), Config(storage_bytes=123)):
+            with self.assertRaises(ValueError):
+                Cache(DOMAIN, config=conf)
+        with Cache(DOMAIN, config=CONFIG) as cache:
+            for ids in ([-1], [1 << 32], [], [True], [1.5]):
+                with self.assertRaises(ValueError):
+                    cache.put(ids, PAYLOAD)
+            cache.put(KEY, PAYLOAD)
+            with self.assertRaises(OSError):
+                cache.fork(KEY, [2], 10, [(1, b"abc"), (2, b"x")])
+            raw = cache.export(KEY)
+            self.assertIsNone(cache.match([2]))
+            for bad in (raw[:-1], raw + b"x", raw[:-1] + b"!", bytes(84)):
+                with self.assertRaises(ValueError):
+                    cache.import_record(bad)
+            with Cache(bytes(32), config=CONFIG) as other:
+                with self.assertRaises(ValueError):
+                    other.import_record(raw)
+            self.assertEqual(cache.match(KEY).payload, PAYLOAD)
+
+    def test_peer_staging(self):
+        def send(peer):
+            with Cache(DOMAIN, config=CONFIG) as source:
+                source.put(KEY, PAYLOAD)
+                return source.serve(peer)
+
+        with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(max_workers=1) as pool:
+            for persist in (False, True):
+                with Cache(DOMAIN, folder, CONFIG) as dest:
+                    a, b = socket.socketpair()
+                    with a, b:
+                        for sock in (a, b):
+                            for opt in (socket.SO_RCVTIMEO, socket.SO_SNDTIMEO):
+                                sock.setsockopt(socket.SOL_SOCKET, opt, struct.pack("ll", 5, 0))
+                        serving = pool.submit(send, a)
+                        self.assertEqual(dest.fetch(b, KEY + [1]), len(KEY))
+                        self.assertTrue(serving.result())
+                    self.assertEqual(dest.match(KEY).payload, PAYLOAD)
+                    self.assertFalse((Path(folder) / "ctx.index").exists())
+                    if persist:
+                        dest.flush(KEY)
+                with Cache(DOMAIN, folder, CONFIG) as reopened:
+                    self.assertEqual(reopened.match(KEY) is not None, persist)
+
+
+if __name__ == "__main__":
+    unittest.main()

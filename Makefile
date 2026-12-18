@@ -47,8 +47,11 @@ build/libcontext-paged.so.1: $(PAGED_OBJECTS)
 build/libcontext-paged.so: build/libcontext-paged.so.1
 	ln -sfn libcontext-paged.so.1 $@
 
-.PHONY: paged test-paged test-ring
+.PHONY: paged test-paged test-ring test-python
 paged: build/libcontext-paged.a build/libcontext-paged.so
+
+test-python: paged
+	PYTHONPATH=bindings/python python3 -B tests/test_bindings.py -v
 
 test-ring: build/paged-io.o
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -I. tests/test_paged_io.c $< -o build/test-ring
