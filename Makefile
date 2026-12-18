@@ -46,8 +46,12 @@ build/libcontext-paged.so.1: $(PAGED_OBJECTS)
 build/libcontext-paged.so: build/libcontext-paged.so.1
 	ln -sfn libcontext-paged.so.1 $@
 
-.PHONY: paged test-paged
+.PHONY: paged test-paged test-ring
 paged: build/libcontext-paged.a build/libcontext-paged.so
+
+test-ring: build/paged-io.o
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -I. tests/test_paged_io.c $< -o build/test-ring
+	build/test-ring
 
 test-paged: paged
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -I. tests/test_paged.c -Lbuild -lcontext-paged -o build/test-paged
