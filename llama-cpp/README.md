@@ -49,7 +49,15 @@ echo 'Once upon a time, a little girl named Lily had a big red ball.' |
 tools/ctx top build/example --once
 ```
 
-Run it twice with the same cache directory. Each invocation starts a new process, so the second reports `file`. Use `-` for the cache directory and omit `--paged --stats` to run a control. The launcher checks the executable and library hashes before inference. It disables networking, never pulls an image and mounts the model and runtime read-only. Only the chosen cache directory is mounted for writes. Keep it separate from the runtime and weights. Docker mount paths here cannot contain commas.
+Run it twice with the same cache directory. Each invocation starts a new process, so the second reports `file`. Use `-` for the cache directory and omit `--paged --stats` to run a control. The launcher checks the executable and library hashes before inference. It disables networking, never pulls an image and mounts the model and runtime read-only. Only the chosen inference cache directory is mounted for writes. Keep it separate from the runtime and weights. Docker mount paths here cannot contain commas.
+
+For a store that is no longer in use, these commands mount only the runtime and cache, both read-only. They require Python 3.9 or newer in the same image:
+
+```sh
+build/ctx-runtime/run-container --inspect build/example
+build/ctx-runtime/run-container --verify build/example --json
+build/ctx-runtime/run-container --estimate build/example
+```
 
 ## Keep A and B in memory
 
