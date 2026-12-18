@@ -35,7 +35,7 @@ class Restart(unittest.TestCase):
         for row in cls.cold.values():
             if row["source"] != "off" or len(row["ids"]) != STEPS:
                 raise AssertionError("bad control run")
-        cls.prefix = cls.cold[A]["prompt_tokens"] - 1
+        cls.prefix = cls.cold[A]["prompt_tokens"]
 
     def check(self, row, prompt, source, reused):
         reference = self.cold[prompt]
@@ -57,11 +57,11 @@ class Restart(unittest.TestCase):
                 self.check(row, prompt, tier, self.prefix if tier != "cold" else 0)
             self.assertGreater(rows[0]["saved_bytes"], 0)
             self.assertEqual(rows[0]["saved_bytes"], rows[2]["restored_bytes"])
-            for prompt, n in [(A, self.prefix), (EXT, self.prefix),
-                              (EXT, self.cold[EXT]["prompt_tokens"] - 1), (A, self.prefix)]:
+            for prompt, n in [(A, self.prefix), (EXT, 0),
+                              (EXT, self.cold[EXT]["prompt_tokens"]), (A, self.prefix)]:
                 row, = execute(directory, [prompt])
-                self.check(row, prompt, "file", n)
-                self.assertEqual(row["saved_bytes"] > 0, row["prefill_tokens"] > 1)
+                self.check(row, prompt, "file" if n else "cold", n)
+                self.assertEqual(row["saved_bytes"] > 0, not n)
             row, = execute(directory, [A], scope="other")
             self.check(row, A, "cold", 0)
             print(f"reused {self.prefix}/{rows[0]['prompt_tokens']}, "
@@ -76,8 +76,9 @@ class Restart(unittest.TestCase):
             copied, = Path(dst).glob("ctx-*")
             self.assertEqual(copied.read_bytes(), raw)
             path.unlink()
-            row, = execute(dst, [EXT])
-            self.check(row, EXT, "file", self.prefix)
+            row, ext = execute(dst, [A, EXT])
+            self.check(row, A, "file", self.prefix)
+            self.check(ext, EXT, "cold", 0)
 
     def test_rejected_state(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -91,7 +92,7 @@ class Restart(unittest.TestCase):
             shorter = bytearray(raw[:start - 4] + raw[start:])
             struct.pack_into("<QQ", shorter, 8, len(shorter), self.prefix - 1)
             for blob, source in [(broken, "cold"), (seal(broken), "rejected"),
-                                 (seal(bytes(shorter)), "rejected")]:
+                                 (seal(bytes(shorter)), "cold")]:
                 with self.subTest(source=source, size=len(blob)):
                     path.write_bytes(blob)
                     row, = execute(directory, [A])
@@ -112,7 +113,7 @@ def measure(path):
     check = Restart()
     for i, (prompt, ref, row) in enumerate(zip(schedule, off, on)):
         source = "cold" if i < 2 else ("ram" if i % 3 == 0 else "file")
-        n = Restart.cold[prompt]["prompt_tokens"] - 1
+        n = Restart.cold[prompt]["prompt_tokens"]
         check.check(ref, prompt, "off", 0)
         check.check(row, prompt, source, n if i >= 2 else 0)
     for row in restart:

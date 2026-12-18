@@ -59,6 +59,10 @@ settings::settings(int argc, char **argv) : model(argv[1]), path(argv[2]) {
         } else if (positional++ == 1) scope = argv[i];
         else throw runtime_error("unexpected positional argument");
     }
+    // Splitting an arbitrary prefix changes the batch shape even on a
+    // KV-only model. Preserve the unsplit control unless both sides use
+    // the explicit fixed microbatch profile.
+    if (boundary == "auto") boundary = "prompt";
     if (!paged && (configured || lookahead || stats))
         throw runtime_error("tier options require --paged");
     if (paged && (!std::strcmp(path, "-") || !options.storage_bytes))
@@ -112,8 +116,7 @@ void store::open_dir(const std::array<uint8_t, 32> &domain) {
 
 size_t store::target(size_t count) const {
     if (args.boundary == "prompt" || !count) return count;
-    if (args.boundary == "chunk32") return (count - 1) / 32 * 32;
-    return count - 1;
+    return (count - 1) / 32 * 32;
 }
 
 void store::submit(const uint32_t *ids, size_t count) {

@@ -11,7 +11,7 @@ tools/ctx certify build/ctx-llama build/stories.gguf --report build/stories.json
 tools/ctx check build/stories.json
 ```
 
-The driver runs greedy decoding for 64 steps by default. `--steps` accepts 2 to 256. For a hybrid model run a second time with `--boundary chunk32` and a different report name. Compare each profile with its **own** cache-off run. Microbatch boundaries can change the logits.
+The driver runs greedy decoding for 64 steps by default. `--steps` accepts 2 to 256. The reference driver defaults to an exact prompt. To test prefix extension run again with `--boundary chunk32` and a different report name. Compare each profile with its **own** cache-off run. Microbatch boundaries can change the logits. The verifier can still read historical `suffix` results. The current driver does not produce new ones.
 
 The [gate](../tools/ctx_cert.py) launches a new process for each row below. The [fixed inputs](../tools/ctx_workload.py) are unrelated prompts A and B plus X, an extension of A.
 

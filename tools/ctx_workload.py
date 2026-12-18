@@ -11,6 +11,8 @@ A = ("Once upon a time, a little girl named Lily lived in a house by the river. 
 B = ("In a quiet village there was a baker who made one hundred loaves of bread every "
      "morning. On Sunday he woke up to find a family of mice in his kitchen.")
 EXT = A + ", \"I have lost my way home. Can you help me?\" Lily smiled and answered"
+# This second extension exposed a late split-prefill divergence on Stories15M.
+EXT_B = B + " The baker opened the door. " + A
 STEPS = 64
 
 PROMPTS = {"A": A, "B": B, "X": EXT}

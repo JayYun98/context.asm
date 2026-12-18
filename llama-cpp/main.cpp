@@ -37,10 +37,8 @@ static std::array<uint8_t, 32> domain(const char *path, const char *scope,
     sha256_t hash;
     sha256_init(&hash);
     sha256_update(&hash, reinterpret_cast<const uint8_t *>(profile), sizeof profile);
-    if (boundary != "suffix") {
-        const auto *s = reinterpret_cast<const uint8_t *>(boundary.c_str());
-        sha256_update(&hash, s, boundary.size() + 1);
-    }
+    const auto *s = reinterpret_cast<const uint8_t *>(boundary.c_str());
+    sha256_update(&hash, s, boundary.size() + 1);
     sha256_update(&hash, reinterpret_cast<const uint8_t *>(scope), std::strlen(scope) + 1);
     std::ifstream model(path, std::ios::binary);
     std::array<char, 65536> block;
@@ -173,8 +171,6 @@ static void generate(int argc, char **argv) {
     mp.n_gpu_layers = 0;
     llama_model_ptr model(llama_model_load_from_file(argv[1], mp));
     if (!model) throw runtime_error("failed to load GGUF");
-    if (config.boundary == "auto")
-        config.boundary = llama_model_is_hybrid(model.get()) ? "prompt" : "suffix";
     char shards[16];
     if (llama_model_meta_val_str(model.get(), "split.count", shards, sizeof shards) >= 0 &&
         std::strcmp(shards, "1")) throw runtime_error("use a single-file model");

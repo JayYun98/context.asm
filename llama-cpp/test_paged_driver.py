@@ -7,10 +7,11 @@ import tempfile
 import unittest
 
 from test_restart import A, B, EXT
+from ctx_workload import EXT_B
 
 
-def run(cache, prompts, *options, ok=True):
-    proc = subprocess.run([args.binary, args.model, str(cache), "16", "paged", *options],
+def run(cache, prompts, *options, ok=True, steps=16):
+    proc = subprocess.run([args.binary, args.model, str(cache), str(steps), "paged", *options],
                           input="\n".join(prompts) + "\n", capture_output=True,
                           text=True, timeout=240)
     if not ok:
@@ -30,7 +31,7 @@ class Paged(unittest.TestCase):
     def setUpClass(cls):
         prompts = [A, B, EXT]
         cls.control = dict(zip(prompts, run("-", prompts)))
-        cls.prefix = cls.control[A]["prompt_tokens"] - 1
+        cls.prefix = cls.control[A]["prompt_tokens"]
 
     def exact(self, row, prompt, source, reused):
         self.assertEqual(row["source"], source)
@@ -84,8 +85,27 @@ class Paged(unittest.TestCase):
             self.exact(replay, A, "ram", self.prefix)
             self.assertEqual(replay["prefetched"], self.prefix)
             self.assertGreater(replay["cache"]["worker_reads"], 0)
-            self.exact(ext, EXT, "ram", self.prefix)
+            self.exact(ext, EXT, "cold", 0)
             self.assertGreater(ext["saved_bytes"], 0)
+
+    def test_late_extension(self):
+        # B -> EXT_B diverged at ID 60 when prefill was split after token 37.
+        # Compare with a single call in the same microbatch configuration.
+        for boundary in ("auto", "chunk32"):
+            flags = ["--boundary", boundary]
+            ref, = run("-", [EXT_B], *flags, steps=64)
+            self.assertEqual(len(ref["ids"]), 64)
+            for mode in ([], ["--paged"]):
+                with self.subTest(boundary=boundary, mode=mode), tempfile.TemporaryDirectory() as path:
+                    base, extension, repeat = run(path, [B, EXT_B, EXT_B], *flags, *mode, steps=64)
+                    restart, = run(path, [EXT_B], *flags, *mode, steps=64)
+                    for row in (extension, repeat, restart):
+                        self.assertEqual(row["ids"], ref["ids"])
+                    self.assertEqual(extension["reused"], 0 if boundary == "auto" else base["target"])
+                    self.assertGreater(base["target"], 0)
+                    self.assertEqual(repeat["source"], "ram")
+                    self.assertEqual(restart["source"], "file")
+                    self.assertEqual(restart["reused"], ref["target"])
 
 
 if __name__ == "__main__":

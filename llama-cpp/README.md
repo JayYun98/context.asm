@@ -30,7 +30,7 @@ EOF
 echo 'Once upon a time, a little girl named Lily had a big red ball.' | build/ctx-llama build/stories.gguf build/my-cache 12
 ```
 
-With an empty directory the first process reports `cold → cold → file → ram`. The second process reports `file`. A single RAM slot forces B to evict A. Eight files retain both. The last prompt token runs again to produce logits, so a hit on the 18-token prompt restores 17 and runs one. No generated answer is stored.
+With an empty directory the first process reports `cold → cold → file → ram`. The second process reports `file`. A single RAM slot forces B to evict A. Eight files retain both. A hit restores all 18 prompt tokens and the unsampled next-token logits. No generated answer is stored.
 
 ## Keep A and B in memory
 
@@ -68,11 +68,12 @@ The CPU profile runs one sequence on one thread, with 512 context positions. `--
 
 | Setting | Saved state | When a prompt gets longer |
 |---|---|---|
-| `auto` for attention or recurrent models | Sequence before the last prompt token | Resume the longest saved prefix. Run at least one token for fresh logits. |
-| `auto` for hybrid models, or `prompt` | Entire sequence and the final unsampled float logits | Require an exact key. Compute an extended prompt from the start. |
+| `auto` or `prompt` | Entire sequence and the final unsampled float logits | Require an exact key. Compute an extended prompt from the start. |
 | `chunk32` | Sequence at a multiple of 32 strictly below the prompt length | Reuse aligned chunks. Run the remaining 1 to 32 tokens for an exact repeat. |
 
-A split just before the last prompt token changed greedy outputs on Qwen3.5, even without saving any bytes. An exact hit now resumes the original prefill result. The adapter stores logits for **all** vocabulary items before the first selection. It never stores the continuation. `chunk32` sets `n_ubatch=32` for **both** the cache and control. Its outputs need not match the default `n_ubatch=512` profile.
+The default preserves one full prefill. Splitting it changed generated IDs even when no bytes were saved. With Stories15M, reusing 37 tokens of [a baker story](../tools/ctx_workload.py) changed ID 60 on an extension. Splitting at the last prompt token also changed Qwen3.5. Exact hits restore logits for the entire vocabulary before selection. A fresh request with a different ending computes its own distribution.
+
+Choose `--boundary chunk32` for extensions. The cache and the control must both use that flag: the driver sets `n_ubatch=32` instead of 512. Their outputs can differ from the default profile. Prompts of 32 tokens or fewer have no reusable full chunk with a remaining suffix. Older `suffix` checkpoints used an arbitrary split. Use a fresh directory when switching to either policy; converting the outer file layout cannot change the prefill that produced the payload.
 
 Use one private directory for each model, engine build, boundary policy and namespace. The driver hashes these inputs, including the tokenizer inside the GGUF. Keep the model and linked libraries immutable. A namespace separates compatible records. It does not authenticate them. Load serialized model state only from trusted writers.
 

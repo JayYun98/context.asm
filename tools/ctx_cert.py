@@ -228,6 +228,8 @@ def certify(binary, model, steps, boundary, *, progress=None):
 
         control = group("off", "-")
         doc["boundary"] = control[0].get("boundary")
+        require(boundary == "auto" or doc["boundary"] == boundary,
+                "runner ignored the requested checkpoint boundary")
         group("v1", root / "v1")
         group("paged", primary, "--paged", "--ram-bytes", str(256 << 20))
         group("restart", primary, "--paged")
