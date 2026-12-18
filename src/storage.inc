@@ -357,12 +357,20 @@ read_verified:
 resolve:
     paged_dispatch lookup
     enter_fn
+    mov r15d,ecx                 ; 0 copy, 1 envelope, 2 borrow, 3 exact
     mov r12,rdi
     mov r13,rsi
     mov r14,rdx
     mov qword [r12+Cache.tier],1
     call find_ram
     mov rbx,rax
+    cmp r15d,3
+    jne .any
+    cmp r11,r14
+    je .ram
+    xor ebx,ebx
+    lea r11,[r14-1]              ; disk candidate must be exactly r14
+.any:
     cmp qword [r12+Cache.files],0
     je .ram
     cmp r11,r14

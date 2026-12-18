@@ -38,6 +38,10 @@ static void sharing(void) {
     assert(m.references == 8 && m.unique_pages == 3 && m.ram_bytes == 3 * PAGE);
     verify(cache, key, 4, 2, payload, sizeof payload);
     assert(cc_tier(cache) == CC_RAM);
+    const void *exact = payload;
+    assert(!cc_borrow_exact(cache, key, 4, &exact).tokens && !exact);
+    assert(cc_borrow_exact(cache, key, 2, &exact).tokens == 2);
+    assert(!memcmp(exact, payload, sizeof payload));
     payload[PAGE + 19] ^= 1;
     assert(cc_put(cache, key, 3, payload, sizeof payload));
     assert(stats(cache).unique_pages == 4);

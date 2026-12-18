@@ -45,6 +45,10 @@ uint64_t cc_put(cc_cache *, const uint32_t *ids, uint64_t count,
    next call on this cache (except cc_tier and cc_status). */
 cc_result cc_borrow(cc_cache *, const uint32_t *ids, uint64_t count,
                     const void **payload);
+/* As above, but refuse a shorter prefix. For engines that must keep
+   the original full prefill shape to reproduce generated tokens. */
+cc_result cc_borrow_exact(cc_cache *, const uint32_t *ids, uint64_t count,
+                          const void **payload);
 cc_result cc_match(cc_cache *, const uint32_t *ids, uint64_t count,
                    void *out, uint64_t capacity);
 /* Export copies a whole record (result.bytes includes header and IDs).

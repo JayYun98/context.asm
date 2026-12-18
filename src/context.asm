@@ -87,7 +87,7 @@ endstruc
 
 global cc_create, cc_destroy, cc_put, cc_match, cc_export, cc_import
 global cc_status, cc_tier
-global cc_abi_version, cc_record_version, cc_capture, cc_borrow
+global cc_abi_version, cc_record_version, cc_capture, cc_borrow, cc_borrow_exact
 cc_abi_version:
     mov eax,1
     ret
@@ -296,9 +296,6 @@ save_record:
     mov rcx,r8
     rep movsb
 .publish:
-    mov rdi,r13
-    call digest
-    mov [r13+Record.digest],rax
     mov rdi,[r12+Cache.pager]
     test rdi,rdi
     jz .ordinary
@@ -308,6 +305,9 @@ save_record:
     call [rax+Methods.save]
     leave_fn
 .ordinary:
+    mov rdi,r13
+    call digest
+    mov [r13+Record.digest],rax
     mov rdi,r12
     mov rsi,r13
     call install
@@ -328,6 +328,10 @@ save_record:
     xor eax,eax
     ret
 
+cc_borrow_exact:
+    mov qword [rcx],0
+    mov r9d,3
+    jmp lookup
 cc_borrow:
     mov qword [rcx],0
     mov r9d,2
@@ -344,6 +348,7 @@ lookup:
     mov r13,rcx
     mov r14,r8
     mov r15,r9
+    mov ecx,r9d
     call resolve
     test rax,rax
     jz .miss
@@ -352,7 +357,7 @@ lookup:
     mov rax,[rbx+Record.count]
     lea rsi,[rbx+rax*4+Record_size]
     cmp r15,2
-    je .borrow
+    jae .borrow
     test r15,r15
     jz .copy
     mov rdx,[rbx+Record.size]

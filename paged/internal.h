@@ -23,7 +23,7 @@ typedef struct __attribute__((packed, may_alias)) {
 typedef struct {
     void (*close)(Store *);
     uint64_t (*save)(Store *, const Record *, int persist);
-    Record *(*lookup)(Store *, const uint32_t *, uint64_t);
+    Record *(*lookup)(Store *, const uint32_t *, uint64_t, unsigned);
     uint64_t (*bind)(Store *, uint64_t, uint64_t);
     int64_t (*flush)(Store *, const uint32_t *, uint64_t);
     uint64_t (*submit)(Store *, const uint32_t *, uint64_t);

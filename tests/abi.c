@@ -37,6 +37,9 @@ int main(void) {
     cc_result hit = cc_borrow(cache, a, 4, &view);
     assert(hit.tokens == 3 && hit.bytes == 5 && cc_tier(cache) == CC_RAM);
     assert(!memcmp(view, "A\0BC!", 5));
+    assert(!cc_borrow_exact(cache, a, 4, &view).tokens && !view);
+    assert(cc_borrow_exact(cache, a, 3, &view).tokens == 3);
+    assert(!memcmp(view, "A\0BC!", 5));
 
     /* Failed replacement and failed eviction must both preserve the old slot. */
     s.data = "other";

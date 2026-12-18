@@ -388,10 +388,12 @@ static int64_t flush_store(Store *s, const uint32_t *ids, uint64_t count) {
     return rc;
 }
 
-static Record *lookup(Store *s, const uint32_t *ids, uint64_t count) {
+static Record *lookup(Store *s, const uint32_t *ids, uint64_t count, unsigned mode) {
     ++s->stats.requests;
     Entry *e = pc_best(s, ids, count);
+    if (mode == 3 && e && e->count != count) e = NULL;
     if (s->imported && s->imported->count <= count &&
+        (mode != 3 || s->imported->count == count) &&
         (!e || e->count <= s->imported->count) && imported_matches(s, ids, s->imported->count)) {
         *s->tier = CC_RAM;
         ++s->stats.ram_hits;
@@ -431,7 +433,9 @@ static Record *lookup(Store *s, const uint32_t *ids, uint64_t count) {
         p->seen = epoch;
         dst += p->bytes;
     }
-    r->digest = cc_backend_digest(r);
+    /* Portable records need a checksum. Borrow/match only expose the
+       already checked page bytes to the engine. */
+    if (mode == 1) r->digest = cc_backend_digest(r);
     e->last = ++s->clock;
     pc_trim(s);
     pc_promote(s, e, state);
