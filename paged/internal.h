@@ -39,7 +39,8 @@ struct Page {
     Page *next;
     Page *older, *newer;
     uint64_t hash, seen;
-    uint32_t bytes, refs, projected;
+    uint32_t bytes, refs;
+    union { uint32_t projected; uint32_t read_index; }; /* exclusive plan/lookup scratch */
     unsigned resident, stored;
     Page *cooler, *hotter;
     uint32_t device_slot, hits;

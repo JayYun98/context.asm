@@ -85,8 +85,6 @@ int pc_device_read(Store *s, Page *p, void *dst) {
     s->stats.downloaded_bytes += p->bytes;
     unlink_device(d, p);
     warm(d, p);
-    if (!p->resident && s->stats.ram_limit) copy(body(s, p), dst, p->bytes);
-    if (p->resident || s->stats.ram_limit) pc_touch(s, p);
     return 1;
 }
 

@@ -388,6 +388,27 @@ static int64_t flush_store(Store *s, const uint32_t *ids, uint64_t count) {
     return rc;
 }
 
+/* Only materialize the most recent distinct pages that can stay resident.
+   Until the entire request validates, neither replace nor evict RAM pages.
+   A cache smaller than the record still needs just one assembly buffer. */
+static void retain(Store *s, Entry *e, const uint8_t *state) {
+    uint64_t staged = s->imported ? s->imported->size : 0;
+    uint64_t keep = (s->stats.ram_limit - staged) / s->options.page_bytes;
+    if (!keep) return;
+    uint64_t skip = e->distinct > keep ? e->distinct - keep : 0;
+    for (uint64_t i = 0; i < e->pages; ++i) {
+        Page *p = e->part[i];
+        if (i != p->read_index) continue;
+        if (skip) {
+            --skip;
+            continue;
+        }
+        if (!p->resident) copy(body(s, p), state + i * s->options.page_bytes, p->bytes);
+        pc_touch(s, p);
+        if (s->stats.ram_bytes > s->stats.ram_limit) pc_trim(s);
+    }
+}
+
 static Record *lookup(Store *s, const uint32_t *ids, uint64_t count, unsigned mode) {
     ++s->stats.requests;
     Entry *e = pc_best(s, ids, count);
@@ -418,26 +439,32 @@ static Record *lookup(Store *s, const uint32_t *ids, uint64_t count, unsigned mo
     const uint8_t *state = dst;
     for (uint64_t i = 0; i < e->pages; ++i) {
         Page *p = e->part[i];
-        unsigned tier = CC_DEVICE;
-        if (!pc_device_read(s, p, dst)) {
-            tier = p->resident ? CC_RAM : CC_FILE;
-            if (pc_load(s, p)) {
-                pc_trim(s);
-                ++s->stats.rejected;
-                ++s->stats.misses;
-                return NULL;
-            }
-            copy(dst, body(s, p), p->bytes);
+        if (p->seen == epoch) {
+            copy(dst, state + p->read_index * s->options.page_bytes, p->bytes);
+            dst += p->bytes;
+            continue;
         }
-        if (p->seen != epoch) sources |= 1u << tier;
+        if (pc_device_read(s, p, dst)) {
+            sources |= 1u << CC_DEVICE;
+        } else if (p->resident) {
+            sources |= 1u << CC_RAM;
+            copy(dst, body(s, p), p->bytes);
+        } else if (!pc_read_page(s, p, dst)) {
+            sources |= 1u << CC_FILE;
+        } else {
+            ++s->stats.rejected;
+            ++s->stats.misses;
+            return NULL;
+        }
         p->seen = epoch;
+        p->read_index = i;
         dst += p->bytes;
     }
     /* Portable records need a checksum. Borrow/match only expose the
        already checked page bytes to the engine. */
     if (mode == 1) r->digest = cc_backend_digest(r);
     e->last = ++s->clock;
-    pc_trim(s);
+    retain(s, e, state);
     pc_promote(s, e, state);
     if (sources == (1u << CC_RAM)) {
         *s->tier = CC_RAM;

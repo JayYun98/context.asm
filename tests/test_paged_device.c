@@ -68,7 +68,8 @@ int main(void) {
     restore(c, first, triple, sizeof triple, CC_MIXED);
     assert(metrics(c).uploads == 2 && metrics(c).uploaded_bytes == 2*P);
     restore(c, first, triple, sizeof triple, CC_DEVICE);
-    assert(metrics(c).device_hits == 1 && metrics(c).downloaded_bytes >= 2*P);
+    assert(metrics(c).device_hits == 1 && metrics(c).downloaded_bytes == 2*P);
+    assert(metrics(c).downloads == 2); /* assemble repeated pages once */
     assert(cc_put(c, &second, 1, "cat", 3));
     restore(c, second, "cat", 3, CC_RAM);
     restore(c, second, "cat", 3, CC_RAM);
