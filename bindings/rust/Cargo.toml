@@ -1,0 +1,11 @@
+[package]
+name = "context-asm"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "Owned Linux x86-64 checkpoint cache with borrowed inference state"
+links = "context-paged"
+publish = false
+
+[lib]
+path = "src/lib.rs"
