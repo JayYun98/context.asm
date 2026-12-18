@@ -57,7 +57,7 @@ int main(void) {
     c = open_pool(dir);
     read_state(c, a, 2, original);
     read_state(c, b, 3, changed);
-    assert(cc_tier(c) == CC_FILE);
+    assert(cc_tier(c) == CC_MIXED && stats(c).mixed_hits == 1);
 
     /* Force catalog publication failure after the new page was written. */
     assert(!mkdirat(dir, ".ctx.index.next", 0700));

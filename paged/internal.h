@@ -9,6 +9,7 @@ typedef struct Store Store;
 typedef struct Page Page;
 typedef struct Entry Entry;
 typedef struct Pending Pending;
+typedef struct Device Device;
 typedef struct __attribute__((packed, may_alias)) {
     uint8_t magic[8];
     uint64_t size, count, bytes;
@@ -40,6 +41,8 @@ struct Page {
     uint64_t hash, seen;
     uint32_t bytes, refs, projected;
     unsigned resident, stored;
+    Page *cooler, *hotter;
+    uint32_t device_slot, hits;
 };
 
 struct Entry {
@@ -67,6 +70,7 @@ struct Store {
     uint64_t generation;
     Pending *pending;
     pc_ring *ring;
+    Device *device;
 };
 
 _Static_assert(offsetof(Store, options) == 32, "NASM backend header");
@@ -111,5 +115,9 @@ int pc_commit(Store *, Entry **, Entry *);
 uint64_t pc_bind(Store *, uint64_t, uint64_t);
 void pc_detach(Store *);
 void pc_reclaim(Store *, Page *);
+void pc_forget_device(Store *, Page *);
+void pc_close_device(Store *);
+int pc_device_read(Store *, Page *, void *dst);
+void pc_promote(Store *, Entry *, const uint8_t *state);
 
 #endif

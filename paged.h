@@ -36,6 +36,20 @@ typedef struct {
 int64_t cc_fork(cc_cache *, cc_span base, cc_span target, uint64_t bytes,
                 const cc_edit *edits, uint64_t edit_count);
 
+/* Optional, synchronous device mirror. The engine owns a contiguous buffer
+   and callbacks. Return 0 only after all bytes are available at destination.
+   Offsets and lengths never exceed capacity. Do not reenter the cache. */
+typedef struct {
+    void *user;
+    int64_t (*upload)(void *user, uint64_t offset, const void *src, uint64_t bytes);
+    int64_t (*download)(void *user, void *dst, uint64_t offset, uint64_t bytes);
+    uint64_t capacity;
+    uint64_t promote_after; /* distinct requests, at least one */
+} cc_device;
+
+/* Set NULL to forget the mirror before releasing the device buffer. */
+int64_t cc_set_device(cc_cache *, const cc_device *);
+
 typedef struct {
     uint64_t checkpoints, logical_bytes, references, unique_pages;
     uint64_t ram_bytes, storage_bytes, device_bytes;
@@ -45,6 +59,7 @@ typedef struct {
     uint64_t read_bytes, written_bytes, uploads, downloads, rejected;
     uint64_t ring_reads, worker_reads, discarded;
     int64_t ring_error;
+    uint64_t device_errors, device_evictions, uploaded_bytes, downloaded_bytes;
 } cc_metrics;
 
 /* Snapshot only. Does not invalidate a borrowed pointer. */

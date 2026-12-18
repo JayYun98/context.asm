@@ -77,6 +77,7 @@ static void drop_page(Store *s, Page *p) {
     Page **chain = s->index + bucket(s, p->hash);
     while (*chain != p) chain = &(*chain)->next;
     *chain = p->next;
+    pc_forget_device(s, p);
     if (p->resident) evict_ram(s, p);
     if (p->stored) pc_reclaim(s, p);
     p->stored = 0;
@@ -396,32 +397,51 @@ static Record *lookup(Store *s, const uint32_t *ids, uint64_t count) {
     copy(r->domain, s->domain, sizeof(r->domain));
     r->reserved = 0;
     copy(r->ids, tokens(e), e->count * 4);
-    int file = 0;
+    uint64_t epoch = ++s->clock;
+    unsigned sources = 0;
     uint8_t *dst = (uint8_t *)r + sizeof(*r) + e->count * 4;
+    const uint8_t *state = dst;
     for (uint64_t i = 0; i < e->pages; ++i) {
         Page *p = e->part[i];
-        file |= !p->resident;
-        if (pc_load(s, p)) {
-            pc_trim(s);
-            ++s->stats.rejected;
-            ++s->stats.misses;
-            return NULL;
+        unsigned tier = CC_DEVICE;
+        if (!pc_device_read(s, p, dst)) {
+            tier = p->resident ? CC_RAM : CC_FILE;
+            if (pc_load(s, p)) {
+                pc_trim(s);
+                ++s->stats.rejected;
+                ++s->stats.misses;
+                return NULL;
+            }
+            copy(dst, body(s, p), p->bytes);
         }
-        copy(dst, body(s, p), p->bytes);
+        if (p->seen != epoch) sources |= 1u << tier;
+        p->seen = epoch;
         dst += p->bytes;
     }
     r->digest = cc_backend_digest(r);
     e->last = ++s->clock;
     pc_trim(s);
-    *s->tier = file ? CC_FILE : CC_RAM;
-    if (file) ++s->stats.file_hits;
-    else ++s->stats.ram_hits;
+    pc_promote(s, e, state);
+    if (sources == (1u << CC_RAM)) {
+        *s->tier = CC_RAM;
+        ++s->stats.ram_hits;
+    } else if (sources == (1u << CC_FILE)) {
+        *s->tier = CC_FILE;
+        ++s->stats.file_hits;
+    } else if (sources == (1u << CC_DEVICE)) {
+        *s->tier = CC_DEVICE;
+        ++s->stats.device_hits;
+    } else {
+        *s->tier = CC_MIXED;
+        ++s->stats.mixed_hits;
+    }
     s->stats.reused_tokens += e->count;
     return r;
 }
 
 static void close_store(Store *s) {
     pc_detach(s);
+    pc_close_device(s);
     release(s->entries, s->options.slots * sizeof(Entry *));
     release(s->pages, s->capacity * sizeof(Page));
     release(s->arena, s->capacity * s->options.page_bytes);
