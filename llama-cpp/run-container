@@ -1,0 +1,42 @@
+#!/bin/sh
+# Use a local Linux amd64 image with glibc and libstdc++. Never pull one.
+set -eu
+
+if [ "$#" -lt 2 ]; then
+    echo 'usage: CTX_IMAGE=IMAGE run-container MODEL.gguf CACHE_DIR|- [driver options]' >&2
+    exit 2
+fi
+: "${CTX_IMAGE:?set CTX_IMAGE to an existing local image}"
+runtime=$(CDPATH= cd -P -- "$(dirname -- "$0")" && pwd)
+model=$1
+cache=$2
+shift 2
+case $model in /*) ;; *) model=$PWD/$model ;; esac
+case $cache in /*|-) ;; *) cache=$PWD/$cache ;; esac
+case "$runtime$model$cache" in
+    *,*) echo 'Docker mount paths cannot contain a comma' >&2; exit 2 ;;
+esac
+if [ ! -f "$model" ]; then
+    echo "missing model: $model" >&2
+    exit 2
+fi
+
+# Run the check inside the image so the host does not need Linux utilities.
+launch='
+    sha256sum --check --status SHA256SUMS
+    export LD_LIBRARY_PATH=/opt/ctx
+    exec ./ctx-llama "$@"
+'
+# Give Docker a write mount only for cached runs. Preserve all driver flags.
+if [ "$cache" = - ]; then
+    set -- "$CTX_IMAGE" -ec "$launch" ctx-llama /model.gguf - "$@"
+else
+    mkdir -p -m 700 "$cache"
+    set -- --mount "type=bind,src=$cache,dst=/checkpoints" \
+        "$CTX_IMAGE" -ec "$launch" ctx-llama /model.gguf /checkpoints "$@"
+fi
+exec docker run --rm -i --pull=never --platform linux/amd64 --network none --read-only \
+    --user "$(id -u):$(id -g)" --workdir /opt/ctx \
+    --mount "type=bind,src=$runtime,dst=/opt/ctx,readonly" \
+    --mount "type=bind,src=$model,dst=/model.gguf,readonly" \
+    --entrypoint /bin/sh "$@"

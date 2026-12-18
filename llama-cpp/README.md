@@ -32,6 +32,25 @@ echo 'Once upon a time, a little girl named Lily had a big red ball.' | build/ct
 
 With an empty directory the first process reports `cold → cold → file → ram`. The second process reports `file`. A single RAM slot forces B to evict A. Eight files retain both. A hit restores all 18 prompt tokens and the unsampled next-token logits. No generated answer is stored.
 
+## Reuse a build with Docker
+
+For a Mac or another host with Docker, first run the Linux build above. Then package the executable and the four shared libraries from that build:
+
+```sh
+make -C llama-cpp runtime
+```
+
+Copy `build/ctx-runtime` as a directory to the host. The target needs a fresh output directory. Use `RUNTIME=/path/to/new-directory` for a second package. The launcher uses an existing local Linux amd64 image with glibc, libstdc++, `/bin/sh` and GNU `sha256sum`. Choose an image compatible with the build, for example the same local image you used to compile it.
+
+```sh
+export CTX_IMAGE=your-local-build-image
+echo 'Once upon a time, a little girl named Lily had a big red ball.' |
+  build/ctx-runtime/run-container build/stories.gguf build/example 64 demo --paged --stats
+tools/ctx top build/example --once
+```
+
+Run it twice with the same cache directory. Each invocation starts a new process, so the second reports `file`. Use `-` for the cache directory and omit `--paged --stats` to run a control. The launcher checks the executable and library hashes before inference. It disables networking, never pulls an image and mounts the model and runtime read-only. Only the chosen cache directory is mounted for writes. Keep it separate from the runtime and weights. Docker mount paths here cannot contain commas.
+
 ## Keep A and B in memory
 
 The same driver can split each checkpoint into pages. Use a new directory. The commands below run four prompts, show the last live snapshot and verify the saved files after the driver exits.
@@ -99,4 +118,4 @@ Run `tools/ctx certify build/ctx-llama build/stories.gguf --report build/stories
 
 The sequence API owns the meaning of the bytes. It can represent attention or recurrent state. No extra state-sized vector is needed in the adapter: the engine serializes into core scratch, and restores from a validated RAM slot. The core copies on admission. The engine may also copy. The cache does not save sampler, RNG, external tool, or speculative execution state.
 
-[Reproduce the CPU checks and see the recorded runs](../benchmarks/cpu-v1/REPORT.md).
+[Current CPU results and reproduction](../benchmarks/p21-p28/REPORT.md) · [Earlier whole-record results](../benchmarks/cpu-v1/REPORT.md)

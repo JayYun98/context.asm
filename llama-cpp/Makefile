@@ -4,11 +4,12 @@ LLAMA_BUILD ?= ../build/llama-cpu
 BIN := $(abspath $(LLAMA_BUILD))/bin
 JOBS ?= 4
 OUT := ../build/ctx-llama
+RUNTIME ?= ../build/ctx-runtime
 INCLUDES := -I.. -I$(LLAMA_SRC)/include -I$(LLAMA_SRC)/ggml/include -I$(LLAMA_SRC)/vendor
 LIBS := $(addprefix $(BIN)/lib,llama.so ggml.so ggml-base.so ggml-cpu.so)
 LINK := ../build/libcontext-paged.a -L$(BIN) -Wl,-rpath,$(BIN) -lllama -lggml-base
 
-.PHONY: all engine test test-hybrid
+.PHONY: all engine test test-hybrid runtime
 all: engine
 	$(MAKE) $(OUT)
 
@@ -26,6 +27,14 @@ $(OUT): Makefile main.cpp checkpoint.cpp checkpoint.hpp driver.cpp driver.hpp ..
 	$(CXX) -std=c++17 -Wall -Wextra -O2 $(INCLUDES) \
 		-DENGINE_HASH='"$(shell sha256sum $(LIBS) | cut -c1-64 | sha256sum | cut -c1-64)"' \
 		main.cpp checkpoint.cpp driver.cpp ../build/sha256.o $(LINK) -o $@
+
+# Package a previously built driver with the exact libraries in ENGINE_HASH.
+# Never overwrite a runtime that another process may still be using.
+runtime: $(OUT) $(LLAMA_SRC)/LICENSE run-container $(addsuffix .1,$(LIBS))
+	mkdir "$(RUNTIME)"
+	install -m 755 $(OUT) $(addsuffix .1,$(LIBS)) run-container "$(RUNTIME)/"
+	install -m 644 "$(LLAMA_SRC)/LICENSE" "$(RUNTIME)/LICENSE.llama"
+	cd "$(RUNTIME)" && sha256sum ctx-llama lib*.so.1 > SHA256SUMS
 
 test: all
 	test -f "$(MODEL)"
