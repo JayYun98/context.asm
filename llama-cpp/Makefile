@@ -6,7 +6,7 @@ JOBS ?= 4
 OUT := ../build/ctx-llama
 INCLUDES := -I.. -I$(LLAMA_SRC)/include -I$(LLAMA_SRC)/ggml/include -I$(LLAMA_SRC)/vendor
 LIBS := $(addprefix $(BIN)/lib,llama.so ggml.so ggml-base.so ggml-cpu.so)
-LINK := ../build/libcontext.a -L$(BIN) -Wl,-rpath,$(BIN) -lllama -lggml-base
+LINK := ../build/libcontext-paged.a -L$(BIN) -Wl,-rpath,$(BIN) -lllama -lggml-base
 
 .PHONY: all engine test
 all: engine
@@ -19,16 +19,17 @@ engine:
 		-DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_TOOLS=OFF \
 		-DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_APP=OFF -DLLAMA_OPENSSL=OFF
 	cmake --build "$(LLAMA_BUILD)" --target llama -j $(JOBS)
-	$(MAKE) -C .. build/libcontext.a build/ctx-peer
+	$(MAKE) -C .. build/libcontext-paged.a build/ctx-peer
 
-$(OUT): Makefile main.cpp checkpoint.cpp checkpoint.hpp ../context.h ../build/libcontext.a $(LIBS) $(LLAMA_SRC)/vendor/hash/sha256/sha256.c
+$(OUT): Makefile main.cpp checkpoint.cpp checkpoint.hpp driver.cpp driver.hpp ../context.h ../paged.h ../build/libcontext-paged.a $(LIBS) $(LLAMA_SRC)/vendor/hash/sha256/sha256.c
 	$(CC) -O2 -I$(LLAMA_SRC)/vendor/hash -c $(LLAMA_SRC)/vendor/hash/sha256/sha256.c -o ../build/sha256.o
 	$(CXX) -std=c++17 -Wall -Wextra -O2 $(INCLUDES) \
 		-DENGINE_HASH='"$(shell sha256sum $(LIBS) | cut -c1-64 | sha256sum | cut -c1-64)"' \
-		main.cpp checkpoint.cpp ../build/sha256.o $(LINK) -o $@
+		main.cpp checkpoint.cpp driver.cpp ../build/sha256.o $(LINK) -o $@
 
 test: all
 	test -f "$(MODEL)"
 	$(CXX) -std=c++17 -Wall -Wextra -O2 $(INCLUDES) test_boundary.cpp checkpoint.cpp $(LINK) -o ../build/test-boundary
 	../build/test-boundary "$(MODEL)"
 	python3 -B test_restart.py "$(OUT)" "$(MODEL)"
+	python3 -B test_paged_driver.py "$(OUT)" "$(MODEL)"

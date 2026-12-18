@@ -7,7 +7,7 @@
 // The caller supplies a cache domain bound to this engine and model.
 namespace context_asm {
 
-enum class source { cold, ram, file, rejected };
+enum class source { cold, ram, file, device, mixed, rejected };
 
 struct resume {
     source from;
@@ -24,7 +24,7 @@ bool supported(llama_context *ctx);
 resume restore(llama_context *ctx, cc_cache *cache, const uint32_t *ids, uint64_t count);
 
 // Call immediately after processing exactly ids[0:count]. Returns bytes
-// admitted to RAM, or zero. Inspect cc_status separately for disk errors.
+// admitted, or zero. Inspect cc_status separately for disk errors.
 uint64_t capture(llama_context *ctx, cc_cache *cache, const uint32_t *ids, uint64_t count);
 
 } // namespace context_asm

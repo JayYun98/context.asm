@@ -1,4 +1,5 @@
 #include "checkpoint.hpp"
+#include "paged.h"
 
 namespace context_asm {
 
@@ -34,7 +35,14 @@ resume restore(llama_context *ctx, cc_cache *cache, const uint32_t *ids, uint64_
     const void *state = nullptr;
     const auto hit = cc_borrow(cache, ids, count - 1, &state);
     if (!hit.tokens) return {source::cold, 0, 0};
-    const auto from = cc_tier(cache) == CC_FILE ? source::file : source::ram;
+    source from;
+    switch (cc_tier(cache)) {
+        case CC_FILE: from = source::file; break;
+        case CC_RAM: from = source::ram; break;
+        case CC_DEVICE: from = source::device; break;
+        case CC_MIXED: from = source::mixed; break;
+        default: return {source::rejected, 0, 0};
+    }
     const auto used = llama_state_seq_set_data(ctx, static_cast<const uint8_t *>(state),
                                                hit.bytes, 0);
     if (used == hit.bytes && at_boundary(ctx, hit.tokens)) return {from, hit.tokens, used};

@@ -1,4 +1,5 @@
 #include "checkpoint.hpp"
+#include "driver.hpp"
 #include "llama-cpp.h"
 #include <nlohmann/json.hpp>
 extern "C" {
@@ -47,26 +48,6 @@ static std::array<uint8_t, 32> domain(const char *path, const char *scope) {
     return result;
 }
 
-struct store {
-    int fd = -1;
-    cc_cache *cache = nullptr;
-    store() = default;
-    store(const store &) = delete;
-    store &operator=(const store &) = delete;
-    ~store() {
-        if (cache) cc_destroy(cache);
-        if (fd >= 0) close(fd);
-    }
-    void open_dir(const char *dir, const char *model, const char *scope) {
-        if (!std::strcmp(dir, "-")) return;
-        if (mkdir(dir, 0700) && errno != EEXIST) throw runtime_error("cannot create cache directory");
-        fd = open(dir, O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-        if (fd < 0) throw runtime_error("cannot open cache directory");
-        cache = cc_create(1, 128ull << 20, domain(model, scope).data());
-        if (!cache || !cc_bind(cache, fd, 8)) throw runtime_error("cannot create cache");
-    }
-};
-
 static ids tokenize(const llama_vocab *vocab, const std::string &prompt, int limit) {
     if (prompt.size() > 65536) throw runtime_error("input line too long");
     std::vector<llama_token> tokens(limit);
@@ -104,27 +85,38 @@ static void process(llama_context *ctx, llama_batch_ext *batch, const uint32_t *
     if (llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch)) throw runtime_error("decode failed");
 }
 
-static json run(llama_context *ctx, llama_batch_ext *batch, cc_cache *cache,
-                const llama_vocab *vocab, const std::string &prompt, int steps) {
-    const ids input = tokenize(vocab, prompt, int(llama_n_ctx_seq(ctx)) - steps + 1);
+static json run(llama_context *ctx, llama_batch_ext *batch, store &storage,
+                const llama_vocab *vocab, const ids &input, const ids &next) {
+    cc_cache *cache = storage.cache;
+    const int steps = storage.args.steps;
     const int n = int(input.size());
     const int64_t begin = llama_time_us();
+    const bool waiting = storage.pending;
+    storage.poll(true);
+    const int64_t prefetched = storage.prefetched;
+    storage.prefetched = 0;
+    const int64_t wait = waiting ? llama_time_us() - begin : 0;
     const auto hit = context_asm::restore(ctx, cache, input.data(), n);
     const int64_t lookup = llama_time_us() - begin;
     uint64_t saved = 0;
-    int64_t disk = 0;
+    int64_t disk = 0, capture_us = 0;
     if (!cache) {
         process(ctx, batch, input.data(), 0, n, true); // independent unsplit baseline
     } else {
         const int prefix = n - 1;
         if (int(hit.tokens) < prefix) {
             process(ctx, batch, input.data() + hit.tokens, hit.tokens, prefix - hit.tokens, false);
+            const auto save_start = llama_time_us();
             saved = context_asm::capture(ctx, cache, input.data(), prefix);
-            if (saved) disk = cc_status(cache);
+            capture_us = llama_time_us() - save_start;
+            disk = cc_status(cache);
         }
         process(ctx, batch, &input.back(), prefix, 1, true);
     }
 
+    const auto submit_start = llama_time_us();
+    storage.submit(next.data(), next.size());
+    const auto submit_us = !next.empty() ? llama_time_us() - submit_start : 0;
     std::vector<llama_token> generated;
     int64_t first = 0;
     for (int i = 0; i < steps; ++i) {
@@ -136,12 +128,20 @@ static json run(llama_context *ctx, llama_batch_ext *batch, cc_cache *cache,
         generated.push_back(token);
         if (!i) first = llama_time_us() - begin;
         if (i + 1 < steps) process(ctx, batch, &token, n + i, 1, true);
+        if (storage.pending && i + 1 < steps) storage.poll(false);
     }
+    const int64_t generation = llama_time_us() - begin;
+    const int64_t decode = generation - first;
     const char *tier = !cache ? "off" : hit.from == source::file ? "file" :
+                       hit.from == source::mixed ? "mixed" : hit.from == source::device ? "device" :
                        hit.from == source::ram ? "ram" : hit.from == source::rejected ? "rejected" : "cold";
     return {{"source", tier}, {"prompt_tokens", n}, {"reused", hit.tokens},
             {"prefill_tokens", n - hit.tokens}, {"restored_bytes", hit.bytes},
             {"saved_bytes", saved}, {"disk_status", disk}, {"lookup_us", lookup},
+            {"capture_us", capture_us}, {"prefetched", prefetched}, {"wait_us", wait},
+            {"submit_us", submit_us}, {"steps", steps}, {"generation_us", generation},
+            {"decode_us", decode}, {"decode_tps", steps > 1 && decode > 0 ?
+                json((steps - 1) * 1e6 / decode) : json(nullptr)},
             {"ttft_us", first}, {"ids", generated}, {"text", text(vocab, generated)}};
 }
 
@@ -150,13 +150,7 @@ static void generate(int argc, char **argv) {
                              "LLAMA_KV_ROWS_DISABLE", "LLAMA_ATTN_ROT_DISABLE"}) {
         if (std::getenv(flag)) throw runtime_error(std::string("unset ") + flag + " for the fixed CPU profile");
     }
-    int steps = 32;
-    if (argc >= 4) {
-        const auto end = argv[3] + std::strlen(argv[3]);
-        const auto parsed = std::from_chars(argv[3], end, steps);
-        if (parsed.ec != std::errc{} || parsed.ptr != end || steps < 1 || steps > 256)
-            throw runtime_error("tokens must be in 1..256");
-    }
+    const settings config(argc, argv);
     auto mp = llama_model_default_params();
     mp.n_gpu_layers = 0;
     llama_model_ptr model(llama_model_load_from_file(argv[1], mp));
@@ -174,21 +168,31 @@ static void generate(int argc, char **argv) {
     if (!context_asm::supported(ctx.get())) throw runtime_error("expected a single causal decoder sequence");
     llama_batch_ext_ptr batch(llama_batch_ext_init(ctx.get()));
     if (!batch) throw runtime_error("batch allocation failed");
-    store storage;
-    storage.open_dir(argv[2], argv[1], argc == 5 ? argv[4] : "default");
+    store storage(config);
+    if (std::strcmp(config.path, "-")) storage.open_dir(domain(config.model, config.scope));
+    const auto *vocab = llama_model_get_vocab(model.get());
+    const int limit = int(llama_n_ctx_seq(ctx.get())) - config.steps + 1;
     std::string prompt;
-    while (std::getline(std::cin, prompt)) {
-        auto result = run(ctx.get(), batch.get(), storage.cache, llama_model_get_vocab(model.get()),
-                          prompt, steps);
+    ids queued;
+    while (!queued.empty() || std::getline(std::cin, prompt)) {
+        ids input;
+        if (queued.empty()) input = tokenize(vocab, prompt, limit);
+        else input.swap(queued);
+        if (config.lookahead && std::getline(std::cin, prompt))
+            queued = tokenize(vocab, prompt, limit);
+        auto result = run(ctx.get(), batch.get(), storage, vocab, input, queued);
+        storage.report(result);
         std::cout << result.dump(-1, ' ', false, json::error_handler_t::replace) << std::endl;
     }
 }
 
 int main(int argc, char **argv) {
-    if (argc < 3 || argc > 5) {
+    if (argc < 3 || !std::strcmp(argv[1], "--help")) {
         std::cerr << "usage: ctx-llama MODEL.gguf CACHE_DIR|- [TOKENS] [NAMESPACE]\n"
-                     "One text prompt per line. Use - to disable caching.\n";
-        return 2;
+                     "          [--paged] [--ram-bytes N] [--storage-bytes N] [--page-bytes N]\n"
+                     "          [--record-limit N] [--slots N] [--stats] [--lookahead] [--io auto|worker|ring]\n"
+                     "One text prompt per line. Use - to disable caching. Lookahead needs a finite batch.\n";
+        return argc == 2 && !std::strcmp(argv[1], "--help") ? 0 : 2;
     }
     llama_log_set([](ggml_log_level level, const char *msg, void *) {
         if (level == GGML_LOG_LEVEL_ERROR) std::fputs(msg, stderr);
