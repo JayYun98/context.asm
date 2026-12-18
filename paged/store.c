@@ -442,7 +442,18 @@ static void retain(Store *s, Entry *e, const uint8_t *state) {
     }
 }
 
-static Record *lookup(Store *s, const uint32_t *ids, uint64_t count, unsigned mode) {
+static int contiguous(Store *s, Entry *e) {
+    if (s->device || e->distinct != e->pages) return 0;
+    uint64_t start = e->part[0] - s->pages;
+    for (uint64_t i = 0; i < e->pages; ++i) {
+        Page *p = e->part[i];
+        if (!p->resident || (uint64_t)(p - s->pages) != start + i) return 0;
+    }
+    return 1;
+}
+
+static Record *lookup(Store *s, const uint32_t *ids, uint64_t count, unsigned mode,
+                      const void **borrowed) {
     ++s->stats.requests;
     Entry *e = pc_best(s, ids, count);
     if (mode == 3 && e && e->count != count) e = NULL;
@@ -461,6 +472,15 @@ static Record *lookup(Store *s, const uint32_t *ids, uint64_t count, unsigned mo
     Record *r = s->scratch;
     r->count = e->count;
     r->bytes = e->bytes;
+    if (mode >= 2 && contiguous(s, e)) {
+        for (uint64_t i = 0; i < e->pages; ++i) pc_touch(s, e->part[i]);
+        *borrowed = body(s, e->part[0]);
+        *s->tier = CC_RAM;
+        ++s->stats.ram_hits;
+        s->stats.reused_tokens += e->count;
+        e->last = ++s->clock;
+        return r;
+    }
     r->size = sizeof(*r) + e->count * 4 + e->bytes;
     copy(r->magic, "CTXASM01", 8);
     copy(r->domain, s->domain, sizeof(r->domain));

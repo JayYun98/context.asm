@@ -68,6 +68,16 @@ int main(int argc, char **argv) {
         printf("payload=%d keep=%" PRIu64 " first_us=%ld maxrss_KiB=%ld->%ld minflt=%ld read=%" PRIu64 "\n",
                N, o.ram_bytes, first, before.ru_maxrss, after.ru_maxrss,
                after.ru_minflt - before.ru_minflt, m.read_bytes);
+        if (o.ram_bytes == N) {
+            begin = micros();
+            for (int i = 0; i < 64; ++i) {
+                cc_result hit = cc_borrow_exact(c, ids, 1, &p);
+                assert(hit.bytes == N && hit.tokens == 1 && cc_tier(c) == CC_RAM);
+                int page = (i * 53) % (N / P);
+                assert(!memcmp((const char *)p + page * P, &page, sizeof(page)));
+            }
+            printf("64 resident borrows, one word checked per borrow: %ld us\n", micros() - begin);
+        }
         assert(!cc_destroy(c));
     }
     assert(!close(dir));

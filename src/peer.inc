@@ -59,6 +59,7 @@ cc_serve:
     lea rsi,[r14+QSIZE]
     mov rdx,r15
     mov ecx,1                    ; portable record, including digest
+    xor r8d,r8d
     call resolve
     test rax,rax
     jz .miss

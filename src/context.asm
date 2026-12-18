@@ -348,6 +348,7 @@ lookup:
     mov r13,rcx
     mov r14,r8
     mov r15,r9
+    mov r8,rcx                     ; borrowed view override for contiguous page runs
     mov ecx,r9d
     call resolve
     test rax,rax
@@ -370,6 +371,8 @@ lookup:
     rep movsb
     jmp .touch
 .borrow:
+    cmp qword [r13],0
+    jne .touch
     mov [r13],rsi
 .touch:
     inc qword [r12+Cache.clock]
