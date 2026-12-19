@@ -64,6 +64,26 @@ class Admin(unittest.TestCase):
             self.assertEqual(replay["candidates"], plan["candidates"])
         self.invoke("estimate", self.pages, "--page-bytes", "12345", ok=False)
 
+    def test_retired_extents_are_not_live_pages(self):
+        options = Config(slots=1, page_bytes=4096, record_limit=8192,
+                         storage_bytes=4096, ram_bytes=0)
+        with Cache(bytes(32), self.pages, options) as store:
+            store.put([1], b"a" * 4096)
+            store.put([2], b"b" * 4096)
+        data = (self.pages / "ctx.pages").stat()
+        index = (self.pages / "ctx.index").stat()
+        for command in ("inspect", "verify"):
+            info = self.invoke(command, self.pages)
+            self.assertEqual(info["storage_bytes"], 4096)
+            self.assertGreater(info["page_file_bytes"], info["storage_limit"])
+            self.assertEqual(info["page_file_bytes"], data.st_size)
+            self.assertEqual(info["index_bytes"], index.st_size)
+            self.assertEqual(info["allocated_bytes"], 512 * (data.st_blocks + index.st_blocks))
+        fresh = self.invoke("migrate", self.pages, self.back, "--to", "paged",
+                            "--page-bytes", "4096")
+        self.assertEqual(fresh["page_file_bytes"], 4096)
+        self.assertEqual(fresh["entries"], info["entries"])
+
     def test_abort_without_partial_destination(self):
         self.migrate("--storage-bytes", "8192", ok=False)
         self.assertFalse(self.pages.exists())

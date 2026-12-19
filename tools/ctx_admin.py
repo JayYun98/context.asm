@@ -69,9 +69,16 @@ def scan(path, *, verify, include_ids=False, consume=None):
     if inputs is None:
         with Cache.inspect(path) as reader:
             m = reader.metrics()
+            # Hold the catalog lock while sampling both files. A replacement
+            # may leave a gap or retired extents above the live page budget.
+            data, index = ((path / name).lstat() for name in ("ctx.pages", "ctx.index"))
+            if not all(stat.S_ISREG(s.st_mode) for s in (data, index)):
+                raise ValueError("expected regular page and catalog files")
             report.update(generation=reader.generation, page_bytes=reader.config.page_bytes,
                           slots=reader.config.slots, record_limit=reader.config.record_limit,
                           storage_bytes=m["storage_bytes"], storage_limit=m["storage_limit"],
+                          page_file_bytes=data.st_size, index_bytes=index.st_size,
+                          allocated_bytes=512 * (data.st_blocks + index.st_blocks),
                           unique_pages=m["unique_pages"], references=m["references"])
             for ids, n in reader.entries():
                 entry(reader.domain, ids, n, reader.export(ids) if verify else None)

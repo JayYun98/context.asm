@@ -55,7 +55,10 @@ def report(result):
     if "unique_pages" in result:
         print(f"Pages      {result['unique_pages']:,} unique / {result['references']:,} references"
               f"    generation {result['generation']}")
-        print(f"Storage    {result['storage_bytes']:,} / {result['storage_limit']:,} bytes")
+        print(f"Live data  {result['storage_bytes']:,} / {result['storage_limit']:,} bytes")
+        print(f"Lengths    {result['page_file_bytes']:,} bytes in ctx.pages"
+              f"    {result['index_bytes']:,} bytes in ctx.index")
+        print(f"Allocated  {result['allocated_bytes']:,} bytes across both files")
     print("\n  Key     Tokens         Bytes   " + ("Record SHA-256" if result["verified"] else ""))
     for e in items:
         print(f"{e['index']:5} {e['tokens']:10,} {e['bytes']:13,}   {e.get('sha256', '')[:16]}".rstrip())

@@ -38,6 +38,8 @@ with Cache.inspect("build/branch-test") as db:
     assert db.match([11, 22, 33, 44], exact=True) is None
 ```
 
+The [real model fork test](../benchmarks/p21-p28/REPORT.md#can-a-child-survive-eviction-of-its-parent) compares page changes, evicts the parent in a one-slot store, then verifies the child in a fresh llama.cpp process.
+
 Run with `PYTHONPATH=bindings/python python3` after `make paged`. Python returns owned bytes. Set `CONTEXT_ASM_LIB` to an explicit shared library path to override the local build.
 
 A Rust client can read the same directory. Add `context-asm = { path = "bindings/rust" }` to the dependencies of a crate at the repository root, or adjust the path relative to its manifest. Set `CONTEXT_ASM_LIBDIR` for an installed archive.
@@ -102,6 +104,14 @@ tools/ctx verify build/repacked
 ```
 
 `inspect` reads a paged catalog without loading payloads. For a v1 file or folder it reads the full records. Add `--ids` only when you need prompt token IDs. `verify` reads every page and computes SHA-256 for each complete exported record. Neither operation validates engine tensor semantics.
+
+A paged `inspect` or `verify` report distinguishes three quantities:
+
+- `storage_bytes` is the current live page count times page size. Compare it to `storage_limit`.
+- `page_file_bytes` and `index_bytes` are the file lengths. A short last page can make `ctx.pages` shorter than the live budgeted bytes. Retired extents can make it longer.
+- `allocated_bytes` counts the 512-byte blocks reported by the filesystem for both files. It excludes temporary files and filesystem metadata. Sparse regions can affect this value.
+
+To repack an old store with gaps, migrate it to a fresh paged directory and compare the two verified reports. Avoid truncating `ctx.pages`: active pages can follow a gap.
 
 `estimate` verifies the source and compares fresh layouts without writing them. It holds SHA-256 fingerprints for the distinct pages at each candidate size. `--json` separates repetition within a record from sharing across keys. The smallest store minimizes page slots plus catalog bytes. The estimate excludes filesystem overhead, temporary space and retired extents. It does not predict latency.
 
