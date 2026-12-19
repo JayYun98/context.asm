@@ -49,7 +49,7 @@ build/libcontext-paged.so.1: $(PAGED_OBJECTS)
 build/libcontext-paged.so: build/libcontext-paged.so.1
 	ln -sfn libcontext-paged.so.1 $@
 
-.PHONY: paged test-paged test-ring test-python test-rust test-cert
+.PHONY: paged test-paged test-ring test-python test-rust test-cert test-report
 paged: build/libcontext-paged.a build/libcontext-paged.so
 
 test-python: paged
@@ -64,6 +64,9 @@ test-rust: paged
 test-cert:
 	python3 -B tests/test_cert.py -v
 	@for file in benchmarks/p21-p28/receipts/*.json benchmarks/p21-p28/prefix/*.json; do tools/ctx check "$$file" || exit 1; done
+
+test-report: test-cert
+	python3 -B benchmarks/p21-p28/report.py --check-docs
 
 test-ring: build/paged-io.o
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -I. tests/test_paged_io.c $< -o build/test-ring

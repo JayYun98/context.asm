@@ -1,40 +1,97 @@
 # context.asm
 
-**A daemonless, zero-dependency checkpoint library for LLM inference on Linux x86-64.**
+**A daemonless checkpoint library for LLM inference on Linux x86-64.**
 
-Link the NASM core into an engine. Give it token IDs and the state needed to resume at that boundary. It finds the longest complete checkpoint in RAM or on disk, even after a restart. You can also send a checkpoint over a connected socket.
+Give the library a sequence of token IDs and the bytes your engine needs to resume. When a user returns to an earlier conversation, restore the saved state and evaluate only the remaining prompt. A checkpoint can outlive the process that made it.
 
-The engine defines the state. A Transformer might save keys and values. A recurrent model needs a different set of tensors. Both work with the same [C ABI and file format](docs/cache.md). The optional engine adapters have their own build requirements.
+The engine owns the tensor layout. One checkpoint might hold attention keys and values. Another might also need recurrent state, convolution history or the logits for the next token. Both use the same [C ABI](context.h) and [portable record](docs/cache.md).
 
-## Resume real prompts on CPU
+| Build | Choose it for |
+|---|---|
+| `make` | The NASM core. Whole checkpoints in RAM, local files and connected sockets. |
+| `make paged` | The same core with a [page store](docs/paged.md). Share identical pages, fork a checkpoint, prefetch missing pages and mirror hot state on a device. |
 
-First [build the llama.cpp adapter and fetch Stories15M](llama-cpp/README.md). Run one prompt twice in separate processes. A fresh cache saves the prefix on the first run. The second restores it and evaluates the last prompt token to get fresh logits.
+Both libraries link without libc. The page store adds freestanding C11 and Linux headers at build time. [Python and Rust clients](docs/paged.md#create-a-branch) use the same native store.
+
+## Resume a real prompt
+
+[Build the llama.cpp adapter and fetch Stories15M](llama-cpp/README.md#build). On a Mac, you can [run a packaged build in Docker](llama-cpp/README.md#reuse-a-build-with-docker). Start with an empty cache directory. These four lines switch from conversation A to B, return to A, then repeat A.
 
 ```sh
-prompt='Once upon a time, a little girl named Lily had a big red ball.'
-echo "$prompt" | build/ctx-llama build/stories.gguf build/my-cache 12
-echo "$prompt" | build/ctx-llama build/stories.gguf build/my-cache 12
+build/ctx-llama build/stories.gguf build/pages 64 demo --paged --stats <<'EOF'
+Once upon a time, a little girl named Lily had a big red ball.
+A tiny purple bird lived inside an old clock.
+Once upon a time, a little girl named Lily had a big red ball.
+Once upon a time, a little girl named Lily had a big red ball.
+EOF
+tools/ctx top build/pages --once
 ```
 
-[Run A → B → A](llama-cpp/README.md) · [Review raw IDs and reproduce the measurements](benchmarks/cpu-v1/REPORT.md)
+The driver reports `cold → cold → ram → ram`. On the last request it restores all 18 prompt tokens and their unsampled next-token logits. This is the [recorded snapshot](benchmarks/p21-p28/demo.stats.json):
 
-| Model | Prefix reused | Cache off | RAM | File | File after restart |
-|---|---:|---:|---:|---:|---:|
-| Stories15M Q8_0 · attention | 141 / 142 | 82.762 ms | 2.021 ms | 3.239 ms | 17.377 ms |
-| Mamba 130M F16 · recurrent | 134 / 135 | 897.205 ms | 12.324 ms | 12.734 ms | 26.530 ms |
+```text
+context.asm    latest    0s ago
+#4  ram   18/18 reused   0 evaluated
+TTFT 0.20 ms    Lookup 0.15 ms    Decode 307.6 tok/s
 
-Median time to first token over five requests per column on a single CPU thread under x86-64 translation on Apple silicon. Timing starts after model load and tokenization. File reads can hit the OS page cache. Across the two recorded runs, **all 2,432 generated IDs from 38 restored requests matched** the uncached outputs. Separate tests cover changed suffixes, loopback TCP migration and cold recovery from invalid state.
+Device   off
+RAM      [+...........................]   512 KiB /   64 MiB
+File     [+...........................]   512 KiB /  512 MiB
+
+Hits     2/4    RAM 2    File 0    Device 0    Mixed 0
+Saved    2 checkpoints    8/8 unique pages    0 evicted
+Reuse    36 tokens    0 prefetched this request
+File     0 B read    453 KiB written
+```
+
+Run `tools/ctx top build/pages` in a second terminal for live updates. Press Space to pause and `q` to quit. To see the example without installing a model, run `tools/ctx top benchmarks/p21-p28/demo.stats.json --once`.
+
+Start a new process using the same directory. Expect `source: file`. Once it exits, verify the store and estimate how much space a different page size would use.
+
+```sh
+echo 'Once upon a time, a little girl named Lily had a big red ball.' |
+  build/ctx-llama build/stories.gguf build/pages 64 demo --paged
+tools/ctx verify build/pages
+tools/ctx estimate build/pages
+```
+
+Page sharing depends on the state layout. With four prompts that differed by one word, 4 KiB pages saved 61.48% on Stories15M and 4.91% on Qwen3.5, including the index. Mamba shared no pages across prompts and grew by 0.51%. [Compare page sizes](benchmarks/p21-p28/REPORT.md#how-much-does-a-shared-prompt-save).
+
+[All driver flags](llama-cpp/README.md#keep-a-and-b-in-memory) · [Branch a checkpoint](docs/paged.md#create-a-branch) · [Migrate a directory](docs/paged.md#inspect-and-migrate) · [Certify an engine](docs/certification.md)
+
+## Generated tokens and speed
+
+Three GGUF models exercise attention, recurrence and hybrid state. We checked both exact prompts and aligned prefixes on all three. Across [six engine checks](benchmarks/p21-p28/REPORT.md#prefix-extension), 99 restored requests produced **6,336 out of 6,336 matching IDs**. Each run compares all 64 generated IDs against its cache-off control, including the final ID.
+
+For the separate speed test, we switched from A to B and back to A. All **38,400 generated IDs** in 600 requests matched the controls, including all 16,896 IDs from restores. The table shows medians over six rotations on a local Apple M5 Pro, running Linux x86-64 in Docker with one CPU thread.
+
+Off, RAM and File show time to first token (ms) on the return to A. Restart reads A in a fresh process after the model loads. Reused counts prompt tokens. Decode measures the next 63 tokens in tokens/s. The OS can serve file reads from memory.
+
+| Model | Reused | Off | RAM | File | Restart | Decode, off / RAM |
+|---|---:|---:|---:|---:|---:|---:|
+| Stories15M Q8_0 | 142/142 | 117.08 | 1.74 | 2.33 | 3.69 | 332.74 / 333.45 |
+| Mamba 130M F16 | 135/135 | 1,255.15 | 1.52 | 2.29 | 3.99 | 67.32 / 68.63 |
+| Qwen3.5 0.8B Q4_K_M | 135/135 | 6,452.28 | 3.55 | 8.61 | 17.06 | 9.80 / 9.44 |
+| Qwen3.5 0.8B Q4_K_M, chunk32 | 128/135 | 6,492.11 | 471.90 | 482.39 | 499.95 | 9.83 / 9.75 |
+
+For Qwen3.5, generating all 64 tokens took **12.97 s with the cache off and 6.68 s on a RAM hit**. Skipping prefill accounts for the gain. Decode speed stayed near 10 tokens/s. On a miss, writing the checkpoint took extra time.
+
+[All modes, timing ranges, token IDs and reproduction steps](benchmarks/p21-p28/REPORT.md)
+
+Splitting a prompt at an arbitrary token can change the answer. We saw this on both Stories15M and Qwen3.5, even without serialization. The driver defaults to **exact matches**: save the whole prompt state and the logits before selecting a token. For different prompts with a common prefix, use `--boundary chunk32` on both the control and the cache. [Why the boundary matters](benchmarks/p21-p28/REPORT.md#why-exact-prompt-matching-is-the-default).
+
+[Earlier whole-record CPU measurements](benchmarks/cpu-v1/REPORT.md)
 
 ## Where context.asm fits
 
 | Project | When to use it |
 |---|---|
-| **context.asm** | Embed checkpoint reuse in a Linux x86-64 engine. Save an opaque, complete prefix state and verify the same generated IDs after restart. The core links without libc. |
+| **context.asm** | Embed checkpoint reuse in a Linux x86-64 engine. Share complete checkpoints and verify every generated ID after restart. |
 | [LMCache](https://github.com/LMCache/LMCache) | Integrate tiered KV reuse across CPU memory, local storage and remote backends in a serving stack. |
 | [Mooncake](https://github.com/kvcache-ai/Mooncake) | Share a distributed KV store and use the Transfer Engine to move data between serving instances. |
 | [ROCm/MoRI](https://github.com/ROCm/mori) | Use MoRI-IO for transport and [UMBP](https://github.com/ROCm/mori/blob/main/src/umbp/doc/design-master-control-plane.md) for managed memory pools and SSD staging on the AMD stack. |
 
-These are integration choices, not head-to-head benchmarks. The context.asm core uses a bounded slot scan, local files and caller-connected sockets. It has no distributed directory, RDMA backend or automatic GPU paging. It reuses work across requests within the model's context limit. The optional [CUDA runners](#run-a-model-larger-than-vram) manage model weights separately.
+These are integration choices, not head-to-head benchmarks. The context.asm core uses a bounded slot scan, local files and caller-connected sockets. The engine supplies device buffers and copy callbacks. The store chooses hot pages and checks downloaded bytes. The core has no distributed directory or RDMA transport. It reuses work across requests within the model's context limit. The optional [CUDA runners](#run-a-model-larger-than-vram) manage model weights separately.
 
 ## Try the cache without a model
 
@@ -56,7 +113,7 @@ Change `44` to `99` and the first three tokens still match. The cache returns a 
 
 Run `make` to build the core. Link `build/libcontext.a` or use `build/libcontext.so.1` through the [C API](context.h). Install with `make install PREFIX=/usr/local`. A hybrid model can require attention keys and values (KV), recurrent state, and convolution history.
 
-1. Create a cache with `cc_create`. Use a distinct 32-byte domain for each model, tokenizer, state format, and engine configuration.
+1. Create a cache with `cc_create`, or link `build/libcontext-paged.a` and call `cc_create_paged`. Use a distinct 32-byte domain for each model, tokenizer, state format, and engine configuration.
 2. For persistence, bind a private directory with `cc_bind`. Otherwise the cache uses RAM.
 3. Call `cc_borrow` to read a validated view or `cc_match` to copy the state. Check the engine payload and resume at `hit.tokens`. On a miss, process the full prompt.
 4. At a reusable boundary, call `cc_capture` to serialize into scratch or `cc_put` to store existing bytes. For file writes, check `cc_status` after admission.
@@ -76,7 +133,7 @@ python3 tests/gpu_parity.py llm-asm/build/ram/qwen35 "$MODEL" "$PLE" --gpu 0
 
 The check sends prompts A, B, then A again on a supported NVIDIA GPU. Look for `cached=0` on the first two requests and a positive count on the third. The script compares the generated token pieces with a cold run.
 
-For your own client, use [the binary pipe interface](llm-asm/README.md) with `--serve-abi --no-mtp --context-cache` and temperature zero. The [disk build](llm-asm/README.md#optional-disk-build) also supports [prefetch during generation](llm-asm/async.md).
+For your own client, use [the binary pipe interface](llm-asm/README.md) with `--serve-abi --no-mtp --context-cache` and temperature zero. The [disk build](llm-asm/README.md#optional-disk-build) and [page store](llm-asm/README.md#use-the-page-store) also support [prefetch during generation](llm-asm/async.md).
 
 ### Run a model larger than VRAM
 
@@ -124,6 +181,11 @@ python3 benchmarks/4090-p8/summarize.py
 | Command | What it checks |
 |---|---|
 | `make test` | Cache lookups, eviction, damaged records, asynchronous reads, expert placement, and loopback TCP |
+| `make test-paged test-ring` | Page sharing, copy-on-write, fault recovery, device placement and async I/O |
+| `make test-python test-rust` | Bindings, CLI, terminal and page format compatibility |
+| `make test-cert` | Offline engine receipts and negative cases, no model needed |
+| `make test-report` | Recompute the CPU tables, verify every replay group, and check the stored pressure trace offline |
+| `make integration-paged` | Pinned llm.asm build, mock GPU and v1 migration |
 | `make test-abi` | C11 consumer, ELF dependencies, v1 symbols and a saved record from `d82ed06` |
 | `make -C llama-cpp test MODEL=../build/stories.gguf` | CPU generation, prefix validation, process restart, suffix reuse, rejected state and TCP migration |
 | `python3 benchmarks/cpu-v1/summarize.py` | Recheck saved token IDs and TTFT without an engine or model |
