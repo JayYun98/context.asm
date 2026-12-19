@@ -76,6 +76,8 @@ Off, RAM and File show time to first token (ms) on the return to A. Restart read
 
 For Qwen3.5, generating all 64 tokens took **12.97 s with the cache off and 6.68 s on a RAM hit**. Skipping prefill accounts for the gain. Decode speed stayed near 10 tokens/s. On a miss, writing the checkpoint took extra time.
 
+The [pressure run](benchmarks/p21-p28/REPORT.md#checkpoint-churn-and-restarts) covered all 16 page size and RAM budget combinations per profile. Across 77 restarts and 10,586 evictions, all **1,777,664 generated IDs** matched. Of these, 1,094,912 came from restored requests. Recheck the saved evidence with `make test-report`.
+
 [All modes, timing ranges, token IDs and reproduction steps](benchmarks/p21-p28/REPORT.md)
 
 Splitting a prompt at an arbitrary token can change the answer. We saw this on both Stories15M and Qwen3.5, even without serialization. The driver defaults to **exact matches**: save the whole prompt state and the logits before selecting a token. For different prompts with a common prefix, use `--boundary chunk32` on both the control and the cache. [Why the boundary matters](benchmarks/p21-p28/REPORT.md#why-exact-prompt-matching-is-the-default).

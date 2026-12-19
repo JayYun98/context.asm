@@ -215,8 +215,19 @@ def main(args):
     pressure = json.loads(gzip.decompress(args.pressure.read_bytes())) if args.pressure else load("pressure.json.gz")
     require(not pressure["short"] and len(pressure["blocks"]) >= len(NAMES),
             "incomplete pressure rotation")
-    endurance.summarize(pressure, DIR / "receipts")
+    output = io.StringIO()
+    with redirect_stdout(output):
+        endurance.summarize(pressure, DIR / "receipts")
+    summary = output.getvalue()
+    print(summary, end="")
     endurance.check_duration(pressure, args.min_seconds, args.request_seconds, args.full_grid)
+    if args.check_docs and not args.pressure:
+        table = summary[summary.index("| Profile |"):].strip()
+        require(table in (DIR / "REPORT.md").read_text(), "pressure percentiles differ from raw data")
+        readme = (DIR.parents[1] / "README.md").read_text()
+        total = sum(len(s["samples"]) * certs[b["name"]]["steps"]
+                    for b in pressure["blocks"] for s in b["sessions"])
+        require(f"{total:,} generated IDs" in readme, "README pressure count differs from raw data")
     if args.check_docs or (DIR / "resumed.json.gz").is_file():
         check_resume(pressure)
 

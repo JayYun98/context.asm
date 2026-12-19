@@ -66,7 +66,7 @@ test-cert:
 	@for file in benchmarks/p21-p28/receipts/*.json benchmarks/p21-p28/prefix/*.json; do tools/ctx check "$$file" || exit 1; done
 
 test-report: test-cert
-	python3 -B benchmarks/p21-p28/report.py --check-docs
+	python3 -B benchmarks/p21-p28/report.py --check-docs --full-grid --request-seconds 32400
 
 test-ring: build/paged-io.o
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -I. tests/test_paged_io.c $< -o build/test-ring

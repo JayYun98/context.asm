@@ -216,16 +216,45 @@ The [pressure runner](endurance.py) limits each store to two keys. A seeded stre
 - `miss` means no reuse. `target` means reaching the chosen checkpoint boundary. In `chunk32` that still leaves 1 to 32 tokens for fresh logits. `partial` means a shorter prefix was available. For example, D can borrow 32 tokens from B and still require 143 tokens of prefill. Mixing these hits with full-boundary hits hides the cause of long first-token delays.
 - Latency percentiles use nearest rank across all requests in each group. The token column is the range still evaluated. A small group can have the same p95, p99 and maximum.
 
+### Measured results
+
+Across 77 fresh directories and 154 processes, **1,777,664 of 1,777,664 generated IDs matched** in 27,776 requests. This includes 1,094,912 IDs after 17,108 successful restores and 2,911 requests that read from both file and RAM. We recorded 10,586 evictions, 156,113 asynchronous page reads by the worker and 0 rejected states. The separate corruption checks deliberately cause rejections.
+
+Every profile covered all 16 combinations of page size and resident RAM, each with lookahead both enabled and disabled. Elapsed time across the two collector segments was 34,340.9 seconds. Requests accounted for 32,498.7 seconds. The second measure excludes initialization and gaps between requests. We observed a long gap in pair 16 and stopped counting elapsed time alone as sufficient evidence. The collector restart after pair 22 is described [below](#resume-an-interrupted-pressure-run).
+
+The engine reused 2,017,837 of 3,350,190 prompt tokens (60.23%). All 72 partial hits were on the D extension in `chunk32`. They left 143 tokens to compute. These are the time-to-first-token distributions by tier and amount of work recovered:
+
+| Profile | Source | Coverage | Requests | Tokens left | p50 ms | p95 ms | p99 ms |
+|---|---|---|---:|---:|---:|---:|---:|
+| mamba | cold | miss | 1,950 | 35 to 177 | 1,313.362 | 1,984.209 | 2,635.502 |
+| mamba | file | target | 1,282 | 0 | 0.966 | 2.629 | 3.971 |
+| mamba | mixed | target | 432 | 0 | 0.863 | 1.582 | 2.963 |
+| mamba | ram | target | 1,200 | 0 | 1.015 | 1.495 | 2.144 |
+| qwen35 | cold | miss | 497 | 34 to 175 | 6,641.184 | 9,127.453 | 10,703.787 |
+| qwen35 | file | target | 297 | 0 | 5.465 | 13.678 | 22.430 |
+| qwen35 | mixed | target | 147 | 0 | 6.829 | 19.307 | 24.904 |
+| qwen35 | ram | target | 275 | 0 | 7.454 | 9.896 | 15.008 |
+| qwen35-chunk | cold | miss | 174 | 34 to 153 | 5,932.531 | 8,619.064 | 17,227.749 |
+| qwen35-chunk | file | partial | 41 | 143 | 6,660.599 | 8,206.335 | 8,527.016 |
+| qwen35-chunk | file | target | 381 | 2 to 25 | 456.278 | 1,364.253 | 1,606.025 |
+| qwen35-chunk | mixed | partial | 3 | 143 | 6,984.358 | 8,556.291 | 8,556.291 |
+| qwen35-chunk | mixed | target | 182 | 2 to 25 | 477.042 | 1,461.976 | 1,641.619 |
+| qwen35-chunk | ram | partial | 28 | 143 | 6,951.451 | 20,662.739 | 22,895.660 |
+| qwen35-chunk | ram | target | 407 | 2 to 25 | 479.017 | 1,639.768 | 2,208.027 |
+| stories | cold | miss | 8,047 | 38 to 186 | 119.529 | 175.732 | 214.456 |
+| stories | file | target | 5,138 | 0 | 0.505 | 1.252 | 2.777 |
+| stories | mixed | target | 2,147 | 0 | 0.511 | 1.264 | 2.812 |
+| stories | ram | target | 5,148 | 0 | 0.529 | 1.341 | 1.878 |
+
 ## Reproduce the comparison
 
 From the repository root, recheck the saved reports with Python 3.9 or newer. No native library, model download or accelerator is needed for this step.
 
 ```sh
-python3 -B benchmarks/p21-p28/report.py --check-docs
-make test-cert
+make test-report
 ```
 
-`--check-docs` also requires the historical comparisons and Metal receipts. It checks the driver hash in [runtime.sha256](runtime.sha256) and regenerates the README summary and all detailed timing tables. For your own measurements omit this flag and pass the new results directory.
+`make test-report` runs the six offline checks and `report.py --check-docs --full-grid --request-seconds 32400`. It also requires the historical comparisons and Metal receipts. It checks the driver hash in [runtime.sha256](runtime.sha256) and regenerates the README summary and all detailed timing tables. For your own measurements omit `--check-docs` and pass the new results directory.
 
 For a live run, use Linux x86-64. [Build the pinned llama.cpp adapter and fetch Stories15M](../../llama-cpp/README.md). Fetch two more GGUFs and check their digests. Keep the libraries and models immutable throughout the run.
 
