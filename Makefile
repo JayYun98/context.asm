@@ -63,7 +63,7 @@ test-rust: paged
 
 test-cert:
 	python3 -B tests/test_cert.py -v
-	@for file in benchmarks/p21-p28/receipts/*.json; do tools/ctx check "$$file" || exit 1; done
+	@for file in benchmarks/p21-p28/receipts/*.json benchmarks/p21-p28/prefix/*.json; do tools/ctx check "$$file" || exit 1; done
 
 test-ring: build/paged-io.o
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -I. tests/test_paged_io.c $< -o build/test-ring
