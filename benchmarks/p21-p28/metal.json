@@ -67,14 +67,14 @@
       365,
       2354
     ],
-    "record_sha256": "fb29094e9fa76371f619941e15651feb0313745d06ddf07d4e49c4486b46640e",
-    "reused": 141,
+    "record_sha256": "cb9b83e82f144f42379993df0958dd0857c374d692626eac7c83d45cede373a8",
+    "reused": 142,
     "equal": true,
     "model_sha256": "2eda49203f2f044f3dddf29a7dd7cc861ef5a0340f518a19613d73ba6d9c06b6",
-    "binary_sha256": "b483877c9249ace71595adb4f1bb02d934ef5d294d20f5a1975dc8c71f84ce7e",
+    "binary_sha256": "18b7e0ae5e3d30693be6b58fea556201c4b054f985f12051912e7974a1b48e8f",
     "log": [
       "Metal: Apple M5 Pro unified=1 storage=private",
-      "file -> RAM -> Metal: 15 uploads (976460 B), 15 downloads (976460 B), 977104 byte v1 record equal"
+      "file -> RAM -> Metal: 17 uploads (1111416 B), 17 downloads (1111416 B), 1112064 byte v1 record equal"
     ]
   },
   "mamba": {
@@ -145,14 +145,14 @@
       346,
       42
     ],
-    "record_sha256": "82e7660b9997b6330fc55c77dc35429648897824f8062752694a108b83a2f5ea",
-    "reused": 134,
+    "record_sha256": "8c7656b57ca74628aabb2a43ab0dc4ed4d62ab54390c1abf903f650906a5ce1a",
+    "reused": 135,
     "equal": true,
     "model_sha256": "273eb6ebe11a68649e1168455cbdf28533674dddc36223f3b3ef8e369e2d713c",
-    "binary_sha256": "b483877c9249ace71595adb4f1bb02d934ef5d294d20f5a1975dc8c71f84ce7e",
+    "binary_sha256": "18b7e0ae5e3d30693be6b58fea556201c4b054f985f12051912e7974a1b48e8f",
     "log": [
       "Metal: Apple M5 Pro unified=1 storage=private",
-      "file -> RAM -> Metal: 43 uploads (2802268 B), 43 downloads (2802268 B), 2802884 byte v1 record equal"
+      "file -> RAM -> Metal: 46 uploads (3003420 B), 46 downloads (3003420 B), 3004040 byte v1 record equal"
     ]
   },
   "qwen35": {
@@ -227,7 +227,7 @@
     "reused": 135,
     "equal": true,
     "model_sha256": "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517",
-    "binary_sha256": "b483877c9249ace71595adb4f1bb02d934ef5d294d20f5a1975dc8c71f84ce7e",
+    "binary_sha256": "18b7e0ae5e3d30693be6b58fea556201c4b054f985f12051912e7974a1b48e8f",
     "log": [
       "Metal: Apple M5 Pro unified=1 storage=private",
       "file -> RAM -> Metal: 349 uploads (22857532 B), 349 downloads (22857532 B), 22858152 byte v1 record equal"
