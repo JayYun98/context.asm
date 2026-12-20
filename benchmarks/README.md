@@ -18,7 +18,9 @@ Run from the repository root with Git, Make and Python 3.9+. The source tree con
 
 `make benchmark-data` unpacks replay inputs from that revision to `build/recorded/`. The Make targets below do this automatically. Each run verifies the file names and contents against the snapshot. If local inputs differ, move `build/recorded/` aside and rerun `make benchmark-data`. The command never overwrites an existing set of inputs.
 
-A full clone works offline. For a shallow clone, fetch the snapshot once with `git fetch origin ce926a2179e599ab393396ca5730c9d0c860ae46`. A source ZIP has no Git history. You can still build the library and run the native tests from it.
+A full clone works offline. For a shallow clone, fetch the snapshot once with `git fetch origin ce926a2179e599ab393396ca5730c9d0c860ae46`. For a container without Git, run `make benchmark-data` on the host and copy `build/recorded/` with the source, including its `.revision` file.
+
+Use [`make check`](../CONTRIBUTING.md#choose-a-check) in a checkout to verify all six suites. From a source ZIP alone, `make check-native` exercises the library without the historical data. For individual reports:
 
 ```sh
 make -s test-session-report

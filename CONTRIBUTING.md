@@ -4,6 +4,16 @@ Start with a failing input or a reproducible workload. For a restore bug, includ
 
 [Open an issue](https://github.com/JayYun98/context.asm/issues/new) for a reproducible bug or a proposed adapter. For a sensitive report, contact the [maintainer](https://github.com/JayYun98) privately before posting details.
 
+## Find the source
+
+| Area | Entry points |
+|---|---|
+| C API and storage | [context.h](context.h) and [src/](src/) for whole records, [paged.h](paged.h) and [paged/](paged/) for shared pages |
+| Engine adapters | [llm.asm](llm-asm/README.md) and [llama.cpp](llama-cpp/README.md) |
+| Clients | [Bindings](bindings/), [ctx](tools/ctx) and [examples](examples/README.md) |
+| Verification | [Tests](tests/), [benchmark programs and reports](benchmarks/README.md) |
+| Optional experiments | [Qwen4](experimental/qwen4/README.md), [DeepSeek](experimental/deepseek/README.md) and [UEFI](experimental/uefi/README.md) |
+
 ## Keep runs local
 
 Put new traces, model files and test stores under `build/`. Use a fresh directory for each run. The [benchmark index](benchmarks/README.md#verify-the-recorded-runs) explains how to replay historical measurements under `build/recorded/`. Keep that directory separate from new measurements.
@@ -12,7 +22,14 @@ Stage new source and documentation files before you run `make check-repo`. It ch
 
 ## Choose a check
 
-Run commands from the repository root. Use Linux x86-64 for native targets. Start with `make test-session-report` for changes to the [restart results](benchmarks/sessions/REPORT.md). It reads [archived traces](benchmarks/README.md#verify-the-recorded-runs) from local Git history using Make and Python 3.9+.
+Run these from the repository root. Neither command needs a model, a GPU or network access.
+
+| Command | Requirements | Coverage |
+|---|---|---|
+| `make check` | Git with [the archived revision](benchmarks/README.md#verify-the-recorded-runs), Make and Python 3.9+ | Repository layout, documentation links, stored CPU and GPU runs, token comparisons |
+| `make check-native` | Linux x86-64, Make, NASM, a C compiler, binutils and Python 3.9+ | Core, C ABI, page store, Python bindings and CLI. Works from a source archive. |
+
+For a focused change, choose a smaller check below. For instance, `make test-session-report` checks the [restart results](benchmarks/sessions/REPORT.md).
 
 | Command | What it checks |
 |---|---|

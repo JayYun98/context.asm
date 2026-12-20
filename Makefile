@@ -64,7 +64,16 @@ test-python: paged
 test-rust: paged
 	cargo test --offline --manifest-path bindings/rust/Cargo.toml --target-dir build/rust
 
-.PHONY: check-repo benchmark-data
+.PHONY: check check-native check-repo benchmark-data
+check: check-repo test-report
+	$(MAKE) -s -C llm-asm test-replay
+	python3 -B benchmarks/cpu-v1/summarize.py
+	python3 -B benchmarks/qwen4-baseline/summarize.py
+	python3 -B benchmarks/qwen4/summarize.py
+	python3 -B benchmarks/deepseek/test_compare.py -v
+
+check-native: test test-abi test-paged test-python
+
 check-repo:
 	python3 -B tests/check_repo.py
 
