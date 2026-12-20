@@ -40,6 +40,12 @@ On Qwen3.5 the exact hit skipped all 135 positions. The aligned run still needed
 
 All 38,400 IDs in the timing comparison matched their controls. The separate [pressure test](../../benchmarks/prompts/REPORT.md#checkpoint-churn-and-restarts) matched **1,777,664 generated IDs** across 77 restarts and 10,586 evictions. Recompute the table and count with `make -s test-report`.
 
+## What if the engine owns the pages?
+
+A [vLLM V1 scheduler](../../connectors/README.md#vllm-0110) can skip a whole prompt block only if the worker can load every layer. The connector keeps the verified bytes in the step metadata until the worker copies them into the assigned blocks. Otherwise a cache eviction between scheduling and attention could leave the worker reading unrelated KV. At least one prompt token still runs to produce logits.
+
+[SGLang HiCache](../../connectors/README.md#sglang-056) already stages pages in host memory. Its storage backend receives chained hashes and host offsets. It verifies a page before writing to that offset. A miss leaves the destination untouched. Neither interface carries the sampling history needed for [mid-generation replay](../../llama-cpp/README.md#verify-gpu-resume).
+
 ## What a third adapter must decide
 
 Start with a fixed execution profile. Define the domain, the precise position represented by the payload and the conditions for accepting it. Check the position after deserialization. If validation fails, clear any partially restored engine state before running cold.

@@ -72,7 +72,18 @@ check: check-repo test-report
 	python3 -B benchmarks/qwen4/summarize.py
 	python3 -B benchmarks/deepseek/test_compare.py -v
 
-check-native: test test-abi test-paged test-python
+check-native: test test-abi test-paged test-python test-index
+
+.PHONY: test-index test-connectors test-gpu-resume
+test-index: paged
+	$(MAKE) -s -C rdma test test-shared
+	PYTHONPATH=bindings/python python3 -B tests/test_index.py -v
+
+test-connectors: paged
+	PYTHONPATH=connectors:bindings/python:$(PYTHONPATH) python3 -B -m unittest discover -s tests/connectors -v
+
+test-gpu-resume:
+	python3 -B tests/gpu_resume.py "$(MODEL)" $(if $(GPU_CONTAINER),--container "$(GPU_CONTAINER)")
 
 check-repo:
 	python3 -B tests/check_repo.py

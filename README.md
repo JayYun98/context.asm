@@ -30,7 +30,7 @@ Linux x86-64 · [C ABI v1](context.h) · [Quick start](docs/inside/checkpoints.m
 
 | Project | Integration | Storage and transport |
 |---|---|---|
-| **context.asm** | Embedded library for engine-defined checkpoints | RAM, local files, optional GPU pages and connected sockets |
+| **context.asm** | Embedded library for engine-defined checkpoints | RAM, local files, optional GPU pages, TCP or RDMA |
 | [LMCache](https://github.com/LMCache/LMCache) | [KV cache service](https://docs.lmcache.ai/getting_started/quickstart.html) for inference engines | CPU memory, local storage and remote backends |
 | [Mooncake](https://github.com/kvcache-ai/Mooncake) | Distributed object and KV store | Shared pools and a [Transfer Engine](https://kvcache-ai.github.io/Mooncake/design/transfer-engine/) with TCP and RDMA |
 | [AMD MoRI](https://github.com/ROCm/mori) | [UMBP](https://github.com/ROCm/mori/blob/main/src/umbp/doc/design-master-control-plane.md) for keyed blocks, MoRI-IO for transport | Memory and SSD tiers, point-to-point transfers over RDMA |
@@ -90,6 +90,8 @@ Linux x86-64 · [C ABI v1](context.h) · [Quick start](docs/inside/checkpoints.m
 | CUDA DMA | Queue GPU transfers through pinned host memory. |
 | Concurrent transfers | Track, poll, wait for or cancel individual tickets. |
 | Peer transfer | Fetch complete records over connected sockets. |
+| [Distributed prefix index](docs/distributed.md) | Find the longest live prefix across replicas and retry stale peers. |
+| [RDMA transfer](rdma/README.md) | Exchange checkpoint records over rdma-core rsockets. |
 | Delta transfer | Send only missing session pages. |
 | Local or SSH handoff | Pause a session and copy it to another store. |
 | Durable acknowledgment | Confirm the new copy before removing the original. |
@@ -115,6 +117,9 @@ Linux x86-64 · [C ABI v1](context.h) · [Quick start](docs/inside/checkpoints.m
 | Rust bindings | Read, fork and transfer native checkpoints. |
 | llm.asm | Save Qwen4 hybrid state at prompt chunk boundaries. |
 | llama.cpp | Reuse prompts or resume a sampled generation. |
+| [GPU resume check](llama-cpp/README.md#verify-gpu-resume) | Compare every generated ID and the host sampler state after restart. |
+| [vLLM V1](connectors/README.md#vllm-0110) | Save and reload complete prompt blocks on a single eager worker. |
+| [SGLang HiCache](connectors/README.md#sglang-056) | Persist host KV pages through a dynamic storage backend. |
 | llama-server | Save and restore an idle server slot. |
 | Custom adapters | Define your own payload and safe restore boundary. |
 

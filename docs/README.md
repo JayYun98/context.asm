@@ -27,6 +27,8 @@ Follow one checkpoint from a token match to a process restart, or jump straight 
 | Inspect or repack a store | [Offline tools](paged.md#inspect-and-migrate) | The source is closed and both stores export the same records. |
 | Check a performance claim | [Benchmark index](../benchmarks/README.md) | Compare the same engine, hardware and timing window. |
 
+For cross-host routing see the [replicated index](distributed.md) and [RDMA transfer](../rdma/README.md). For engine-managed KV pages see the [vLLM and SGLang plugins](../connectors/README.md). For sampled GPU decoding see the [restart test](../llama-cpp/README.md#verify-gpu-resume).
+
 ## Embed the library
 
 The [NASM core](../src/context.asm) stores whole records. The [page store](../paged/) adds shared pages, asynchronous reads and optional device mirrors. Both expose [ABI 1](cache.md#abi-1). Link one library per consumer.
@@ -58,7 +60,7 @@ Use the [adapter checks](certification.md) to exercise a new integration. The [r
 
 ## Where context.asm fits
 
-If you control the inference loop and want to stop a worker between requests, start with a local checkpoint. The core uses a bounded scan of saved keys. The caller opens peer connections. You supply any cluster directory, scheduling and transport security.
+If you control the inference loop and want to stop a worker between requests, start with a local checkpoint. The core uses a bounded scan of saved keys. The caller opens peer connections. The optional [directory](distributed.md) maps prefixes to configured owners. You supply scheduling and transport security.
 
 | Project | When to use it |
 |---|---|
@@ -67,7 +69,7 @@ If you control the inference loop and want to stop a worker between requests, st
 | [Mooncake](https://github.com/kvcache-ai/Mooncake) | Share a distributed KV store and use the Transfer Engine to move data between serving instances. |
 | [ROCm/MoRI](https://github.com/ROCm/mori) | Use MoRI-IO for transport and [UMBP](https://github.com/ROCm/mori/blob/main/src/umbp/doc/design-master-control-plane.md) for managed memory pools and SSD staging on the AMD stack. |
 
-These projects use different interfaces. The [peer protocol](cache.md#peer-transfers) provides no RDMA or wire compatibility with them. We have no direct performance comparison with these systems.
+These projects use different interfaces. The [peer protocol](cache.md#peer-transfers) has no wire compatibility with them. We have no direct performance comparison with these systems.
 
 ## Source notices
 

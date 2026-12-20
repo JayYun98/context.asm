@@ -30,6 +30,8 @@ Canceling a ticket prevents the result from being published. The transfer can st
 
 If both processes know the same payload format, the [socket protocol](../cache.md#peer-transfers) exchanges a prefix query for one complete record. The caller opens a trusted connection, handles authentication and sets timeouts. The core does not listen for connections.
 
+If several workers serve the same domain, ask the [replicated prefix index](../distributed.md) for owners. A lease can outlive a page. The client checks the advertised key in a staging cache before importing into the live cache. The optional [RDMA adapter](../../rdma/README.md) uses the same record envelope over a connected rsocket.
+
 A session move needs an additional guarantee: the destination must be able to reopen its copy before the source forgets its own. The [handoff implementation](../../bindings/python/context_asm/migration.py) pauses at a token boundary and sends a list of page hashes. The receiver requests each missing page once, using the specified base if available. It checks the reassembled record, publishes it and reads it back before acknowledging the name and digest.
 
 With `--move`, the source waits for the acknowledgment and a successful receiver exit. A dropped connection can leave two copies. Retry before resuming either one. In the [local test](../../benchmarks/sessions/REPORT.md#interrupts-and-server-restart), repeating an identical transfer sent no page bodies. The [SSH option](../sessions.md#move-a-session) uses the same protocol; that test ran on one host.
