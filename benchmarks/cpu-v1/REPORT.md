@@ -4,7 +4,7 @@
 
 ## Time to first token
 
-Milliseconds, median [min, max] over five A requests in each column. See [Stories15M raw IDs](stories.json) and [Mamba raw IDs](mamba.json).
+Milliseconds, median [min, max] over five A requests in each column. See [Stories15M raw IDs](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/cpu-v1/stories.json) and [Mamba raw IDs](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/cpu-v1/mamba.json).
 
 | Model | Off | RAM | File | First request after restart |
 |---|---:|---:|---:|---:|
@@ -27,9 +27,10 @@ The timer starts after model loading, model hashing and tokenization. It include
 
 ## Reproduce
 
-Inspect both saved runs with only Python:
+Inspect both saved runs from a [Git checkout with history](../README.md#verify-the-recorded-runs):
 
 ```sh
+make benchmark-data
 python3 benchmarks/cpu-v1/summarize.py
 ```
 

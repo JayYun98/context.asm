@@ -18,7 +18,7 @@ The first implementation assembled even a fully resident record into a second bu
 
 On the immediate repeat, the median Qwen3.5 TTFT changed from 8.029 ms (7.117 to 9.119) to 1.534 ms (1.356 to 1.652). The second build's v1 RAM measurement was 1.550 ms (1.403 to 2.125). The new timings overlap. For the session switch, the paged RAM median changed from 11.017 ms to 3.491 ms. The runs were sequential. Compare each build with its own v1 and cache-off controls.
 
-[First pass](before/timing) · [First pass IDs](before/receipts) · [Second pass](borrow/timing) · [Second pass IDs](borrow/receipts) · [Borrow change](../../paged/store.c) · [Decision record](decisions.tsv)
+[First pass](https://github.com/JayYun98/context.asm/tree/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/p21-p28/before/timing) · [First pass IDs](https://github.com/JayYun98/context.asm/tree/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/p21-p28/before/receipts) · [Second pass](https://github.com/JayYun98/context.asm/tree/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/p21-p28/borrow/timing) · [Second pass IDs](https://github.com/JayYun98/context.asm/tree/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/p21-p28/borrow/receipts) · [Borrow change](../../paged/store.c) · [Decision record](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/p21-p28/decisions.tsv)
 
 The separate [32 MiB test](residency.c) checks one word after each of 64 lookups. It isolates construction of a borrowed view. It does not consume a whole tensor. The median of three totals per build changed from 640,756 to 102 µs. The real model still copies data into engine memory.
 
@@ -46,7 +46,7 @@ The third request returns to A. The fourth is the immediate repeat. v1 and paged
 
 ## Prefix extension
 
-The [four profiles used for timing](receipts) plus [two additional prefix checks](prefix) cover both policies on all three models. Across these six certification runs, 156 requests included 99 restores. **6,336 of 6,336 IDs** after restore matched the corresponding cache-off controls. This includes the file, peer, conversion, prefetch and recovery tests. It excludes the separate timing and pressure workloads.
+The [four profiles used for timing](https://github.com/JayYun98/context.asm/tree/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/p21-p28/receipts) plus [two additional prefix checks](https://github.com/JayYun98/context.asm/tree/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/p21-p28/prefix) cover both policies on all three models. Across these six certification runs, 156 requests included 99 restores. **6,336 of 6,336 IDs** after restore matched the corresponding cache-off controls. This includes the file, peer, conversion, prefetch and recovery tests. It excludes the separate timing and pressure workloads.
 
 A is the initial prompt. X adds dialogue to A. In exact mode the first X is a cold request. In `chunk32` the engine reuses the longest previously saved aligned prefix and evaluates the rest. The new checkpoint can include more chunks, as it did for Stories15M.
 
@@ -64,7 +64,7 @@ In six rotations per profile, **600 requests produced 38,400 IDs**. All matched 
 
 On Qwen3.5, returning to A took a median 3.55 ms to the first token in RAM. A fresh process took 17.06 ms to the first token after loading the model, and 9.639 s for startup, inference and exit. The full request in an already running process went from 12.97 s with no cache to 6.68 s on the RAM hit. Prompt reuse saves prefill work. The next 63 tokens still require decoding.
 
-[Raw timings and continuations](timing) · [Per-profile controls](receipts) · [Offline verifier](report.py)
+[Raw timings and continuations](https://github.com/JayYun98/context.asm/tree/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/p21-p28/timing) · [Per-profile controls](https://github.com/JayYun98/context.asm/tree/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/p21-p28/receipts) · [Offline verifier](report.py)
 
 - Executable (source at `be18178`): `18b7e0ae5e3d30693be6b58fea556201c4b054f985f12051912e7974a1b48e8f`.
 - Original adapter (source at `5d0cdae`): `2ee7992fc448ebc76af5a91e918b17fa74337343523bf0f11a29cd63b932a36b`.
@@ -161,7 +161,7 @@ A [separate link](probe.mk) wraps the engine and page-store calls with [clocks](
 | Reopen | 19.37 | 0 | 0.60 | 3.55 | 0 | 2.44 | 4.75 | 0 | 8.04 |
 | RAM | 1.58 | 0 | 0.55 | 0.72 | 0 | 0 | 0 | 0 | 0.31 |
 
-`File` reads A after the first write with RAM retention disabled. `Reopen` is the first request in a second process with a 128 MiB resident budget. `RAM` is the next request. The read column excludes the page hash. Publish covers the catalog commit. Other is the residual, including work outside these wrappers such as memory copies and sampling. Values are rounded independently. The [diagnostic files](probe) contain the raw nanoseconds for each model and profile.
+`File` reads A after the first write with RAM retention disabled. `Reopen` is the first request in a second process with a 128 MiB resident budget. `RAM` is the next request. The read column excludes the page hash. Publish covers the catalog commit. Other is the residual, including work outside these wrappers such as memory copies and sampling. Values are rounded independently. The [diagnostic files](https://github.com/JayYun98/context.asm/tree/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/p21-p28/probe) contain the raw nanoseconds for each model and profile.
 
 ## How much does a shared prompt save?
 
@@ -177,7 +177,7 @@ Each cell is live page capacity in bytes plus the catalog file length. In parent
 
 At 4 KiB, Stories saves most of its payload. Mamba shares no pages between keys even with this small edit. Qwen3.5 shares 1,188 pages at 4 KiB and none at 256 KiB. A common text prefix does not guarantee shared bytes. Use `tools/ctx estimate DIRECTORY` on a closed store before [repacking it](../../docs/paged.md#inspect-and-migrate). The best size for disk space may cost more I/O operations.
 
-[Raw sizing runs with IDs and catalog estimates](sharing)
+[Raw sizing runs with IDs and catalog estimates](https://github.com/JayYun98/context.asm/tree/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/p21-p28/sharing)
 
 ## Can a child survive eviction of its parent?
 
@@ -191,13 +191,13 @@ The [fork replay](branch.py) used the red and blue prompts from the sizing run. 
 
 These are the page data bytes submitted to the file, excluding catalog updates and filesystem overhead. Each fork reused unedited references and replaced changed pages in full. No parent payload reads occurred **inside the fork**. This test reads both full states to discover edits and pays for both prefills. An engine that already tracks dirty pages can supply those ranges directly. The numbers measure incremental writes, not a generation speedup.
 
-[Branch receipts](branch) · [Using a branch in Python and Rust](../../docs/paged.md#create-a-branch)
+[Branch receipts](https://github.com/JayYun98/context.asm/tree/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/p21-p28/branch) · [Using a branch in Python and Rust](../../docs/paged.md#create-a-branch)
 
 ## Local runtime and device checks
 
-The [runtime manifest](runtime.sha256) identifies the driver and its four shared libraries. We copied this [runtime bundle](../../llama-cpp/README.md#reuse-a-build-with-docker) out of the build container. A local Docker run on macOS used the host GGUF files and a fresh cache for each model. A, A, then A in a second container produced `cold → ram → file` in all three tests. All 576 generated IDs matched the same model's cache-off reference. A deliberately incorrect checksum stopped the launcher.
+The [runtime manifest](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/p21-p28/runtime.sha256) identifies the driver and its four shared libraries. We copied this [runtime bundle](../../llama-cpp/README.md#reuse-a-build-with-docker) out of the build container. A local Docker run on macOS used the host GGUF files and a fresh cache for each model. A, A, then A in a second container produced `cold → ram → file` in all three tests. All 576 generated IDs matched the same model's cache-off reference. A deliberately incorrect checksum stopped the launcher.
 
-The [Metal replay](../../tests/metal/README.md) copied an entire checkpoint through a private Apple M5 Pro Metal buffer. It verified the exported record byte for byte, then restored it in a new Linux CPU inference process. [All 192 IDs matched](metal.json).
+The [Metal replay](../../tests/metal/README.md) copied an entire checkpoint through a private Apple M5 Pro Metal buffer. It verified the exported record byte for byte, then restored it in a new Linux CPU inference process. [All 192 IDs matched](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/p21-p28/metal.json).
 
 | Model | Pages each way | Payload bytes each way | Exported v1 record bytes |
 |---|---:|---:|---:|
@@ -212,7 +212,7 @@ The Mac uses unified memory. This test checks the device callbacks, page transfe
 The [pressure runner](endurance.py) limits each store to two keys. A seeded stream switches between A, B, X and D. Each pair of processes shares a fresh directory, finishes on A and must restore A from the file after restart. One process uses lookahead. The other does not. File data lives on tmpfs for this phase. Large wall-clock gaps, OS scheduling and other local work can affect individual latency samples. Use the six balanced rotations above for the speed comparison.
 
 - Each rotation runs Stories15M for 512 requests per process, Mamba for 128, and both Qwen3.5 profiles for 32 each. Page sizes are 4, 16, 64 and 256 KiB. RAM budgets are zero, one page, one reference checkpoint, and three reference checkpoints capped at 64 MiB. The live storage limit is 64 MiB. Staging can use up to one additional 32 MiB record.
-- Every response is compared with cache-off IDs and text. A digest over the prompt tags and all generated IDs records each complete stream. The [compressed trace](pressure.json.gz) also includes per-request timings, restore lengths, final counters, sampled RSS and the extra control for D. The verifier reconstructs the expected digests from independent outputs. It needs no GGUF.
+- Every response is compared with cache-off IDs and text. A digest over the prompt tags and all generated IDs records each complete stream. The [compressed trace](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/p21-p28/pressure.json.gz) also includes per-request timings, restore lengths, final counters, sampled RSS and the extra control for D. The verifier reconstructs the expected digests from independent outputs. It needs no GGUF.
 - `miss` means no reuse. `target` means reaching the chosen checkpoint boundary. In `chunk32` that still leaves 1 to 32 tokens for fresh logits. `partial` means a shorter prefix was available. For example, D can borrow 32 tokens from B and still require 143 tokens of prefill. Mixing these hits with full-boundary hits hides the cause of long first-token delays.
 - Latency percentiles use nearest rank across all requests in each group. The token column is the range still evaluated. A small group can have the same p95, p99 and maximum.
 
@@ -248,13 +248,13 @@ The engine reused 2,017,837 of 3,350,190 prompt tokens (60.23%). All 72 partial 
 
 ## Reproduce the comparison
 
-From the repository root, recheck the saved reports with Python 3.9 or newer. No native library, model download or accelerator is needed for this step.
+From a [Git checkout with history](../README.md#verify-the-recorded-runs), recheck the saved reports with Make and Python 3.9 or newer. No native library, model download or accelerator is needed for this step.
 
 ```sh
 make test-report
 ```
 
-`make test-report` runs the six offline checks and `report.py --check-docs --full-grid --request-seconds 32400`. It also requires the historical comparisons and Metal receipts. It checks the driver hash in [runtime.sha256](runtime.sha256) and compares the [engine article](../../docs/inside/engines.md#what-the-timing-table-measures) and detailed timing tables with the saved traces. For your own measurements omit `--check-docs` and pass the new results directory.
+`make test-report` runs the six offline checks and `report.py --check-docs --full-grid --request-seconds 32400`. It also requires the historical comparisons and Metal receipts. It checks the driver hash in [runtime.sha256](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/p21-p28/runtime.sha256) and compares the [engine article](../../docs/inside/engines.md#what-the-timing-table-measures) and detailed timing tables with the saved traces. For your own measurements omit `--check-docs` and pass the new results directory.
 
 For a live run, use Linux x86-64. [Build the pinned llama.cpp adapter and fetch Stories15M](../../llama-cpp/README.md). Fetch two more GGUFs and check their digests. Keep the libraries and models immutable throughout the run.
 
@@ -304,4 +304,4 @@ python3 -B benchmarks/p21-p28/report.py build/replay \
 
 The main collector stopped after 22 completed pairs when Docker Desktop closed. We verified the previous records and reran the controls in a new container with the same executable, linked libraries and model digests. The new container limited CPU to one core and memory to 2 GiB. It continued with the next fresh pair. The pressure results combine both segments. They are not an uninterrupted uptime measurement.
 
-Our [independent continuation](resumed.json.gz) resumed after 20 pairs. For the next 1,024 requests it reproduced the same 65,536 IDs, cache counters, source, reuse length and prefetch results as the original pair. That second execution is excluded from all totals.
+Our [independent continuation](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/p21-p28/resumed.json.gz) resumed after 20 pairs. For the next 1,024 requests it reproduced the same 65,536 IDs, cache counters, source, reuse length and prefetch results as the original pair. That second execution is excluded from all totals.

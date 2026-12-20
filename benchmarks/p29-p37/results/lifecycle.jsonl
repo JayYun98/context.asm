@@ -1,4 +1,0 @@
-{"test": "live move + terminal", "matched": 384, "cut": 82, "receipt": {"name": "stream", "sha256": "965722eba3d5b1b65f6d430b806755a89f6cc3ebb881fa7cca01a4d49d40f707", "bytes": 596062, "sent_bytes": 596062, "pages": 37, "sent_pages": 37, "moved": true}, "repeated": 0}
-{"test": "interrupt", "matched": 384, "cut": 21}
-{"test": "killed", "matched": 384, "cut": 19}
-{"test": "grammar + seeded penalties", "matched": 64, "cut": 23}

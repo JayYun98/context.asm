@@ -19,7 +19,7 @@ from ctx_top import load as read_snapshot
 from ctx_workload import EXT_B, PROMPTS
 
 SCHEMA = "context.asm/pressure/1"
-HERE = Path(__file__).resolve().parent
+RECEIPTS = Path(__file__).resolve().parents[2] / "build/recorded/p21-p28/receipts"
 # The extra prompt needs a third checkpoint even when A and X share a chunk.
 TEXT = dict(PROMPTS, D=EXT_B)
 PROFILES = ("stories", "mamba", "qwen35", "qwen35-chunk")
@@ -293,7 +293,7 @@ def collect(args):
     return doc
 
 
-def summarize(doc, folder=HERE / "receipts"):
+def summarize(doc, folder=RECEIPTS):
     require(doc["schema"] == SCHEMA and list(doc["fields"]) == list(FIELDS) and
             doc["prompts_sha256"] == hashlib.sha256(json.dumps(TEXT, sort_keys=True).encode()).hexdigest(),
             "wrong pressure protocol")
@@ -361,7 +361,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("output", type=Path, help="gzip JSON; omit --binary for offline verification")
     p.add_argument("--binary", type=Path)
-    p.add_argument("--receipts", type=Path, default=HERE / "receipts")
+    p.add_argument("--receipts", type=Path, default=RECEIPTS)
     p.add_argument("--scratch", type=Path, help="existing directory for disposable pressure stores")
     p.add_argument("--models", type=Path, nargs=3, metavar=("STORIES", "MAMBA", "QWEN"))
     p.add_argument("--seconds", type=int, default=0,

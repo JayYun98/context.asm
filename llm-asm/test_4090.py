@@ -4,7 +4,7 @@ from pathlib import Path
 import unittest
 
 
-BENCH = Path(__file__).resolve().parents[1] / "benchmarks"
+BENCH = Path(__file__).resolve().parents[1] / "build/recorded"
 ORIGINAL = BENCH / "2026-12-15-4090"
 FIXED = BENCH / "4090-p8/results"
 

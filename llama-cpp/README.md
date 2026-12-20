@@ -95,7 +95,7 @@ tools/ctx verify build/pages
 
 Expect `cold → cold → ram → ram` with the default budget. The driver writes each new checkpoint to disk on admission. Leave the directory in place and run again with `--ram-bytes 0` to read every checkpoint from the file. File hits can come from the OS page cache.
 
-The last request in this [recorded run](../benchmarks/p21-p28/demo.stats.json) reused all 18 prompt tokens. The snapshot age changes each time you inspect it.
+The last request in this [recorded run](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/p21-p28/demo.stats.json) reused all 18 prompt tokens. The snapshot age changes each time you inspect it.
 
 ```text
 context.asm    snapshot    39h ago
@@ -112,7 +112,7 @@ Reuse    36 tokens    0 prefetched this request
 File     0 B read    453 KiB written
 ```
 
-Run `tools/ctx top build/pages` in a second terminal for live updates. Press Space to pause and `q` to quit. To see the example without installing a model, run `tools/ctx top benchmarks/p21-p28/demo.stats.json --once`.
+Run `tools/ctx top build/pages` in a second terminal for live updates. Press Space to pause and `q` to quit. To see the example without installing a model, run `make benchmark-data` and then `tools/ctx top build/recorded/p21-p28/demo.stats.json --once`.
 
 ### Page store options
 

@@ -1,10 +1,11 @@
 """Read the recorded run, no GPU or additional packages needed."""
 import json
 import re
+import sys
 from pathlib import Path
 from statistics import median
 
-root = Path(__file__).resolve().parent
+root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[2] / "build/recorded/2026-12-15-4090"
 
 def read(name):
     return (root / name).read_text().splitlines()

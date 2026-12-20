@@ -97,7 +97,7 @@ if __name__ == "__main__":
     if not args.recorded and not args.traces:
         parser.error("pass traces or --recorded")
     if args.recorded:
-        folder = Path(__file__).parent / "results"
+        folder = Path(__file__).resolve().parents[2] / "build/recorded/p29-p37/results"
         model_set = ("stories15M-q8_0.gguf", "mamba-130m-hf.F16.gguf", "Qwen3.5-0.8B-Q4_K_M.gguf")
         short = report(folder / "local.jsonl.gz", (model_set, ("greedy", "seeded"), 128, 53, 5))
         long = report(folder / "long.jsonl.gz", (model_set[:1], ("seeded",), 4096, 3217, 1))

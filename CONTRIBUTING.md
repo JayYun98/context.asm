@@ -6,7 +6,7 @@ Start with a failing input or a reproducible workload. For a restore bug, includ
 
 ## Choose a check
 
-Run commands from the repository root. Use Linux x86-64 for native targets. Start with `make test-session-report` for changes to the [restart results](benchmarks/p29-p37/REPORT.md). It reads saved traces and requires only Make and Python 3.9+.
+Run commands from the repository root. Use Linux x86-64 for native targets. Start with `make test-session-report` for changes to the [restart results](benchmarks/p29-p37/REPORT.md). It reads [archived traces](benchmarks/README.md#verify-the-recorded-runs) from local Git history using Make and Python 3.9+.
 
 | Command | What it checks |
 |---|---|
@@ -21,7 +21,7 @@ Run commands from the repository root. Use Linux x86-64 for native targets. Star
 | `make test-slots MODEL=build/stories.gguf SERVER=/path/to/llama-server` | Kill and restart the server. Check exact slot reuse and 48 IDs |
 | `make test-cuda` | Pinned staging buffers, async transfers, pressure and reallocation on a visible NVIDIA GPU |
 | `make -C llama-cpp test MODEL=../build/stories.gguf` | CPU generation, prefix validation, process restart, suffix reuse, rejected state and TCP migration |
-| `python3 benchmarks/cpu-v1/summarize.py` | Recheck saved token IDs and TTFT without an engine or model |
+| `make benchmark-data` then `python3 benchmarks/cpu-v1/summarize.py` | Recheck saved token IDs and TTFT without an engine or model |
 | `make integration` | The [llm.asm adapter](llm-asm/README.md) after installation, with simulated GPU transfers |
 | `make -C llm-asm test-replay` | Replay the original and corrected Qwen4 GPU ID logs without a GPU |
 | `make -C uefi test` | [Checkpoint storage before boot](uefi/README.md) in QEMU with OVMF and mtools |

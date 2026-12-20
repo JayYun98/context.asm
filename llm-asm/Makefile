@@ -49,6 +49,7 @@ test-paged:
 	$(MAKE) FIXTURE=1 Q4_PAGED=1 test all
 
 test-replay:
+	$(MAKE) -C .. benchmark-data
 	python3 -B test_4090.py -v
 
 SCHED := build/scheduler

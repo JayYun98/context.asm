@@ -14,7 +14,9 @@ Pick the question first. **Restart latency** includes loading a new worker. **Pr
 
 ## Verify the recorded runs
 
-Run these from the repository root with Make and Python 3.9+. They read checked-in inputs. They do not load weights or rent hardware.
+Run from the repository root with Git, Make and Python 3.9+. The source tree contains the benchmark programs, their pinned inputs and the reports. The [original measurements](https://github.com/JayYun98/context.asm/tree/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks) live in Git history.
+
+`make benchmark-data` unpacks replay inputs from that revision to `build/recorded/`. The Make targets below do this automatically. A full clone works offline. For a shallow clone, fetch the snapshot once with `git fetch origin ce926a2179e599ab393396ca5730c9d0c860ae46`. A source ZIP has no Git history. You can still build the library and run the native tests from it.
 
 ```sh
 make -s test-session-report
@@ -22,7 +24,7 @@ make -s test-report
 python3 benchmarks/4090-p8/summarize.py
 ```
 
-The first command checks restart IDs and the restricted GPU replay. The second includes the first, checks the [engine article](../docs/inside/engines.md#what-the-timing-table-measures) against the prompt tables and verifies the stored pressure trace. The third recalculates the Qwen4 comparison below. To collect new data, follow the [CPU restart protocol](p29-p37/REPORT.md#reproduce) or the [prompt protocol](p21-p28/REPORT.md#reproduce-the-comparison).
+The first command checks restart IDs and the restricted GPU replay. The second includes the first, checks the [engine article](../docs/inside/engines.md#what-the-timing-table-measures) against the prompt tables and verifies the stored pressure trace. The third recalculates the Qwen4 comparison below. If you run a Python summarizer on its own, run `make benchmark-data` first. To collect new data, follow the [CPU restart protocol](p29-p37/REPORT.md#reproduce) or the [prompt protocol](p21-p28/REPORT.md#reproduce-the-comparison).
 
 ## Qwen4 on an RTX 4090
 

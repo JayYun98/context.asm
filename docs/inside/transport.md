@@ -2,7 +2,7 @@
 
 A worker is answering a short question. You know the next request will return to a much longer prompt. If the worker waits for the first answer to finish before it reads the checkpoint, the second user pays for the entire read.
 
-The [RTX 4090 overlap run](../../benchmarks/4090-p8/results/overlap.json) recorded three events relative to the prefetch call:
+The [RTX 4090 overlap run](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-p8/results/overlap.json) recorded three events relative to the prefetch call:
 
 | Elapsed | Observation |
 |---:|---|

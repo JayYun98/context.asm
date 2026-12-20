@@ -13,7 +13,7 @@ from ctx_cert import verify
 class Acceptance(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.original = json.loads((ROOT / "benchmarks/p21-p28/receipts/stories.json").read_text())
+        cls.original = json.loads((ROOT / "build/recorded/p21-p28/receipts/stories.json").read_text())
         verify(cls.original)
 
     def rejected(self, change, reason):

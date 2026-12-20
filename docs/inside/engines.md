@@ -15,7 +15,7 @@ The [Linux overlay](../../llm-asm/README.md) restores a complete chunk **strictl
 16,075 input positions − 15,872 =    203 to evaluate
 ```
 
-[![The cold worker evaluates all 16,075 tokens. The restarted worker restores 31 chunks and evaluates the last 203.](../assets/qwen4-restart.png)](../../benchmarks/4090-p8/results/native-final.jsonl)
+[![The cold worker evaluates all 16,075 tokens. The restarted worker restores 31 chunks and evaluates the last 203.](../assets/qwen4-restart.png)](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-p8/results/native-final.jsonl)
 
 With Qwen4-35B-A3B IQ4_XS, FP16 KV and MTP disabled, the new process matched all 100 greedy IDs. The [test harness](../../benchmarks/4090-p8/native_gate.py) also read 391,217,152 bytes back from the GPU for the longest hit. This was a prompt restore. It did not test resuming a random sampler on the GPU.
 

@@ -25,11 +25,11 @@
 
 ## 검증 범위
 
-- 리눅스 amd64의 [기존 테스트 로그](core-integration.log): `make test integration` 통과. 원격에서는 llm.asm 설치본이 없어 integration을 시작하지 못했다. 준비된 설치본으로 로컬 Linux 컨테이너에서 다시 실행했다.
+- 리눅스 amd64의 [기존 테스트 로그](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-ds41/core-integration.log): `make test integration` 통과. 원격에서는 llm.asm 설치본이 없어 integration을 시작하지 못했다. 준비된 설치본으로 로컬 Linux 컨테이너에서 다시 실행했다.
 - 4090 호스트에서 liburing 초기화는 -1(EPERM). 여러 추측 읽기를 한 번에 꺼내면 필수 읽기 순서를 위반했다. 한 슬롯의 세 행렬만 묶고 추측은 하나씩 처리하도록 바꾼 뒤 원본 `ds4_store_test`가 통과했다.
 - **GPU 반납 전 빌드 이후의 변경**: Linux NASM pread64와 Engram 행 읽기를 연결했다. 이 버전의 호스트 C++ 컴파일, NASM 오류 처리, 전문가 저장소는 로컬에서 검증했다. 최종 CUDA 재링크와 GPU 모델 로드, 체크포인트 복원은 미검증이다.
 - QEMU x86-64 Linux 6.8.0-155 게스트에서 `test_ring.cpp`는 정상 읽기, 짧은 읽기, EOF, 큐 재사용, NASM 행 읽기를 통과했다. 같은 전문가 저장소 검사는 게스트와 io_uring이 차단된 컨테이너에서 모두 `ALL OK`였다. 게스트의 테스트 파일은 실제 NVMe 성능 근거가 아니다.
-- [llama.cpp CPU 프로토콜 로그](tiny-llama.log)는 작은 합성 모델에서 오류 거부 및 동일 입력 32개 ID 재생성만 확인한다. Strata 원본은 합성 헤더로 Q5_K 거부를 확인했다. 실제 모델에서 거부 메시지를 확인한 것은 아니다.
+- [llama.cpp CPU 프로토콜 로그](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-ds41/tiny-llama.log)는 작은 합성 모델에서 오류 거부 및 동일 입력 32개 ID 재생성만 확인한다. Strata 원본은 합성 헤더로 Q5_K 거부를 확인했다. 실제 모델에서 거부 메시지를 확인한 것은 아니다.
 - `python3 -B benchmarks/4090-ds41/test_compare.py -v` 통과. 마지막 ID 차이, 짧은 출력, 입력 불일치와 예상하지 않은 캐시 재사용을 검사한다. 그 밖의 원격 로그는 회수하지 못했다.
 
 ## 재현 절차 (미완주)

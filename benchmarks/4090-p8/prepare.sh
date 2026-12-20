@@ -2,9 +2,10 @@
 # Run from the repository root. Prepare a fresh directory outside the source tree.
 set -eu
 d=${1:?scratch path}
+make -s benchmark-data
 mkdir "$d"
 cp benchmarks/4090-p8/*.py benchmarks/4090-p8/run.sh benchmarks/4090-p8/fetch.sh "$d/"
-cp benchmarks/4090-p8/results/*.csv "$d/"
+cp build/recorded/4090-p8/results/gate.csv build/recorded/4090-p8/results/bench.csv "$d/"
 base=benchmarks/2026-12-15-4090
 cp tests/gpu_parity.py "$base/native.py" "$base/check.py" "$base/warmcheck.py" "$d/"
 cp llm-asm/build/disk/qwen35 "$d/final.bin"

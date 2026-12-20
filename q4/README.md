@@ -14,11 +14,12 @@ and an NVIDIA driver with VMM and mapped host memory. Tested with CUDA 12.8
 on SM89. Point STRATA at the unpacked version above. From the repository root:
 
 ```sh
+make benchmark-data
 cmake -S q4 -B build/q4 -G Ninja -DSTRATA=/path/to/Strata-0.2.30 \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DQ4LITE_CUDA_ARCH=89
 cmake --build build/q4 -j 8 --target context-q4 strata-reference
 build/q4/context-q4 --model /path/to/ultra.strata --ple-gguf /path/to/ple8.gguf \
-  --prompts benchmarks/4090-p8/results/gate.csv --device 0 --gen 100 \
+  --prompts build/recorded/4090-p8/results/gate.csv --device 0 --gen 100 \
   --kv int8 --max-ctx 131072 --chunk 1024 --vram-reserve 1536
 ```
 

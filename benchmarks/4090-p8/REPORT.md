@@ -7,13 +7,13 @@
 
 ## P8 · 재현과 수정
 
-이전에는 GPU에 올린 바이트가 정확해도 A/B/A에서 A의 출력이 바뀌었다. 이번 장비에서도 캐시를 끄고 A를 일곱 번 넣은 [기존 바이너리](results/original.txt)에서 16토큰 출력 해시가 3개로 갈렸다. 계측을 넣은 짧은 비교가 우연히 통과한 경우도 있었다.
+이전에는 GPU에 올린 바이트가 정확해도 A/B/A에서 A의 출력이 바뀌었다. 이번 장비에서도 캐시를 끄고 A를 일곱 번 넣은 [기존 바이너리](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-p8/results/original.txt)에서 16토큰 출력 해시가 3개로 갈렸다. 계측을 넣은 짧은 비교가 우연히 통과한 경우도 있었다.
 
-레이어별 체크섬을 좁혀 보니 [PLE 게이트 출력부터](results/oldstage.txt) 달랐다. 입력은 같았다. SM89에서 `k_ple_gate_bcast`의 R28 상수 쓰기 바로 뒤에 FMAX가 읽는 지점의 대기를 4에서 6으로 늘렸다. [게이트 수정 단독](results/onlyple.txt)으로 재현이 멎었고 [호스트 수정만](results/host.txt)으로는 남았다. 별도로 그래프 생성·재사용의 1,024 경계와 실제 attention 분기의 512 경계를 512로 통일했다. [최종 패치](../../llm-asm/parity.patch)는 설치된 사본에만 적용한다. 이전 패치로 생성한 파일은 새 네임스페이스로 격리한다.
+레이어별 체크섬을 좁혀 보니 [PLE 게이트 출력부터](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-p8/results/oldstage.txt) 달랐다. 입력은 같았다. SM89에서 `k_ple_gate_bcast`의 R28 상수 쓰기 바로 뒤에 FMAX가 읽는 지점의 대기를 4에서 6으로 늘렸다. [게이트 수정 단독](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-p8/results/onlyple.txt)으로 재현이 멎었고 [호스트 수정만](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-p8/results/host.txt)으로는 남았다. 별도로 그래프 생성·재사용의 1,024 경계와 실제 attention 분기의 512 경계를 512로 통일했다. [최종 패치](../../llm-asm/parity.patch)는 설치된 사본에만 적용한다. 이전 패치로 생성한 파일은 새 네임스페이스로 격리한다.
 
-- [최종 비계측](results/final.txt): A/B/A/A/A/A/A/A에서 A 7회 출력 조각이 일치했다.
-- [시작 직후](results/check-final.jsonl)와 [워밍업 후](results/warm-final.jsonl): 캐시 OFF, RAM, 파일 저장, 재시작에서 100개 생성 ID 및 조각을 비교했다.
-- [긴 입력 포함 27개 요청](results/native-final.jsonl): 매 요청 100개 ID를 기록하고 같은 태그마다 전체 ID와 토큰 조각을 비교했다. 10번의 히트마다 호스트 스테이징을 0xA5로 덮고 GPU에서 다시 읽어 체크포인트 본문 전체를 바이트 단위로 대조했다. 첫 S는 별도 짧은 프롬프트다. 전체 어휘 로짓의 비트 동등성이나 다른 GPU·샘플링·MTP에 대한 검증은 아니다.
+- [최종 비계측](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-p8/results/final.txt): A/B/A/A/A/A/A/A에서 A 7회 출력 조각이 일치했다.
+- [시작 직후](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-p8/results/check-final.jsonl)와 [워밍업 후](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-p8/results/warm-final.jsonl): 캐시 OFF, RAM, 파일 저장, 재시작에서 100개 생성 ID 및 조각을 비교했다.
+- [긴 입력 포함 27개 요청](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-p8/results/native-final.jsonl): 매 요청 100개 ID를 기록하고 같은 태그마다 전체 ID와 토큰 조각을 비교했다. 10번의 히트마다 호스트 스테이징을 0xA5로 덮고 GPU에서 다시 읽어 체크포인트 본문 전체를 바이트 단위로 대조했다. 첫 S는 별도 짧은 프롬프트다. 전체 어휘 로짓의 비트 동등성이나 다른 GPU·샘플링·MTP에 대한 검증은 아니다.
 
 ## P9·P12 · 체크포인트 크기와 실제 파일 읽기
 
@@ -36,10 +36,10 @@
 | INT8 KV | 131,072 | 1,024 | 1,536 MiB | context → Strata |
 | FP16 KV | 32,768 | 4,096 | 1,536 MiB | Strata → context |
 
-- [입력 구성](prompts.py): Python 3.12 asyncio/base_events.py 코드 리뷰. [검증 입력](results/gate.csv)과 [속도 측정 입력](results/bench.csv)을 두 실행 파일에서 공유했다. 최대 실측 길이는 16,075토큰이다. 128K는 설정 상한이다.
+- [입력 구성](prompts.py): Python 3.12 asyncio/base_events.py 코드 리뷰. [검증 입력](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-p8/results/gate.csv)과 [속도 측정 입력](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-p8/results/bench.csv)을 두 실행 파일에서 공유했다. 최대 실측 길이는 16,075토큰이다. 128K는 설정 상한이다.
 - [실행 조건](compare.py): 각 프로그램을 새 프로세스로 시작한다. 장치 0, 동일 Ultra·PLE, STRP 순서, 동일 logits 버퍼 16행, 외부 사용 기록 미사용, 요청마다 KV 초기화. 프로세스 내에서는 expert 배치가 학습되며, 프롬프트 접두사 재사용은 양쪽 모두 끈다. 512토큰 워밍업 1회 뒤 1,115 → 4,075 → 16,075를 5회 순환한다. 길이마다 같은 입력을 반복하므로 새로운 요청만 들어오는 경우로 일반화할 수 없다.
 - 1개 요청은 greedy 100토큰 고정이다. 엔진 prefill은 첫 ID 결정까지, decode는 이후 99개 ID 생성 속도, 전체는 초기화부터 100번째 ID까지다. 모델 로드·토큰화·서버 네트워크는 제외한다. 비교는 설정 안에서만 한다. INT8과 FP16 사이에 같은 ID를 요구하지 않는다.
-- [장비·바이너리](results/environment.txt): Vast.ai, Ubuntu 24.04, CUDA 12.8.93, 드라이버 610.57.04, 450W, 컨테이너 RAM 한도 약 171 GiB. 중간에 인스턴스가 정지했다. INT8 한 쌍은 PCI A1:00.0, FP16 한 쌍은 [재시작 후](results/resume.txt) 같은 호스트의 PCI 01:00.0에서 사전 검증부터 다시 측정했다. 끊긴 FP16 실행을 섞지 않았다. 시간당 요율은 같았다.
+- [장비·바이너리](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-p8/results/environment.txt): Vast.ai, Ubuntu 24.04, CUDA 12.8.93, 드라이버 610.57.04, 450W, 컨테이너 RAM 한도 약 171 GiB. 중간에 인스턴스가 정지했다. INT8 한 쌍은 PCI A1:00.0, FP16 한 쌍은 [재시작 후](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-p8/results/resume.txt) 같은 호스트의 PCI 01:00.0에서 사전 검증부터 다시 측정했다. 끊긴 FP16 실행을 섞지 않았다. 시간당 요율은 같았다.
 
 ### 측정 결과
 
@@ -58,20 +58,20 @@
 
 | 실행 로그 | 시작 시 expert VRAM / RAM 전용 개수 | VRAM에서 처리한 호출 | 교환 수 | VRAM 관측 최대 MiB |
 |---|---:|---:|---:|---:|
-| [INT8 context](results/bench-int8-context-q4.log) | 7,195 / 3,045 | 94.3% | 9,419 | 22,784 |
-| [INT8 Strata](results/bench-int8-strata-reference.log) | 7,217 / 3,023 | 93.6% | 9,754 | 23,086 |
-| [FP16 context](results/bench-fp16-context-q4.log) | 6,269 / 3,971 | 89.4% | 4,596 | 23,038 |
-| [FP16 Strata](results/bench-fp16-strata-reference.log) | 6,291 / 3,949 | 89.2% | 4,671 | 23,086 |
+| [INT8 context](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-p8/results/bench-int8-context-q4.log) | 7,195 / 3,045 | 94.3% | 9,419 | 22,784 |
+| [INT8 Strata](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-p8/results/bench-int8-strata-reference.log) | 7,217 / 3,023 | 93.6% | 9,754 | 23,086 |
+| [FP16 context](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-p8/results/bench-fp16-context-q4.log) | 6,269 / 3,971 | 89.4% | 4,596 | 23,038 |
+| [FP16 Strata](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-p8/results/bench-fp16-strata-reference.log) | 6,291 / 3,949 | 89.2% | 4,671 | 23,086 |
 
 VRAM은 nvidia-smi 약 1초 간격 표본이다. 시작 배치는 양쪽의 정렬·크기별 정책 차이로 조금 다르다. context는 최초 용량보다 많이 돌아온 메모리를 드라이버에 반환하고 Strata는 일부를 expert 영역으로 흡수한다. 기본 조건에서는 context가 expert 메모리를 빌려줄 필요가 없었다. 따라서 속도 차이를 특정 교환 정책 하나나 비동기 파일 캐시의 효과로 해석할 수 없다.
 
 ### 강제로 KV 공간을 확보한 경우
 
-[별도 부하](pressure.py)에서는 FP16의 여유 설정을 1,024 MiB로 줄였다. [원본](results/pressure.log)에서 12,288과 16,075 위치에서 각각 40개씩, 총 80 × 2 MiB = **160 MiB**를 expert 풀에서 빌렸다가 80개를 돌려받았다. 4개 요청의 400개 ID가 기본 설정 Strata와 같았다. 반납 후 다시 보낸 1,115토큰 요청도 이전과 100개가 같았다. 이 실행은 속도 표에서 제외했다.
+[별도 부하](pressure.py)에서는 FP16의 여유 설정을 1,024 MiB로 줄였다. [원본](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-p8/results/pressure.log)에서 12,288과 16,075 위치에서 각각 40개씩, 총 80 × 2 MiB = **160 MiB**를 expert 풀에서 빌렸다가 80개를 돌려받았다. 4개 요청의 400개 ID가 기본 설정 Strata와 같았다. 반납 후 다시 보낸 1,115토큰 요청도 이전과 100개가 같았다. 이 실행은 속도 표에서 제외했다.
 
 ### 읽기와 생성이 실제로 겹치는지
 
-[비계측 실행](overlap.py)에서 긴 입력의 파일 읽기를 요청한 뒤 짧은 입력의 첫 토큰을 받았을 때 POLL은 아직 대기 중이었다. [결과](results/overlap.json) 기준, 제출 시작 후 24.35ms에 접수, 616.49ms에 짧은 입력의 100토큰 생성 종료, 1,073.11ms에 RAM 승격을 확인했다. 전용 임시 디렉터리의 원본 파일을 지운 후에도 다음 입력에서 15,872토큰을 복원했다. 두 출력의 토큰 조각 해시가 앞서 기록한 기준과 같았다. 실제로 겹쳐 실행됐다는 확인용 1회이며, 절감 시간의 추정치는 아니다.
+[비계측 실행](overlap.py)에서 긴 입력의 파일 읽기를 요청한 뒤 짧은 입력의 첫 토큰을 받았을 때 POLL은 아직 대기 중이었다. [결과](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-p8/results/overlap.json) 기준, 제출 시작 후 24.35ms에 접수, 616.49ms에 짧은 입력의 100토큰 생성 종료, 1,073.11ms에 RAM 승격을 확인했다. 전용 임시 디렉터리의 원본 파일을 지운 후에도 다음 입력에서 15,872토큰을 복원했다. 두 출력의 토큰 조각 해시가 앞서 기록한 기준과 같았다. 실제로 겹쳐 실행됐다는 확인용 1회이며, 절감 시간의 추정치는 아니다.
 
 ### 기존 경로에 미치는 영향
 
@@ -79,7 +79,7 @@ Linux x86-64 `make test integration` 통과. 기존 ABI의 캐시 비활성화·
 
 ## 재현
 
-원본 로그 재검증은 저장소 루트에서 `python3 benchmarks/4090-p8/summarize.py`로 실행한다. 이 명령은 GPU나 네트워크가 필요 없다. [환경과 해시](results/environment.txt)와 [재시작 시 해시](results/resume.txt), [파일별 SHA-256](fetch.sh), [입력 생성 기록](results/prompts.log) 참조. 다운로드 한 건은 중단 후 재개해 [완료](results/main.log)했다. [나머지 파일](results/fetch.log)과 [PLE-Q8](results/ple8.log)도 SHA-256을 확인했다.
+원본 로그 재검증은 저장소 루트에서 `make benchmark-data` 후 `python3 benchmarks/4090-p8/summarize.py`로 실행한다. 이 명령은 GPU나 네트워크가 필요 없다. [환경과 해시](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-p8/results/environment.txt)와 [재시작 시 해시](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-p8/results/resume.txt), [파일별 SHA-256](fetch.sh), [입력 생성 기록](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-p8/results/prompts.log) 참조. 다운로드 한 건은 중단 후 재개해 [완료](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-p8/results/main.log)했다. [나머지 파일](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-p8/results/fetch.log)과 [PLE-Q8](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-p8/results/ple8.log)도 SHA-256을 확인했다.
 
 실측을 반복할 때는 빈 작업 디렉터리를 사용한다. Linux x86-64, Python 3.12, NASM, binutils, make, git, patch, openssl, curl, CUDA 개발 도구, CMake, Ninja, C++20 및 libzstd 개발 파일이 필요하다. [llm.asm 준비](../../llm-asm/README.md)와 [빌드 조건](../../q4/README.md) 참고. 수십 GB의 실제 다운로드와 고정 RAM 할당이 발생한다.
 

@@ -38,6 +38,6 @@ Match the [response fields](../llama-cpp/main.cpp) and [cache counters](../llama
 
 ## Evidence by engine
 
-- **llama.cpp:** the [six local runs](../benchmarks/p21-p28/REPORT.md#prefix-extension) cover exact prompts and aligned prefix reuse on attention, recurrent and hybrid models. Run `make test-cert` on any host with Python 3.9+ to recheck them and the negative cases.
+- **llama.cpp:** the [six local runs](../benchmarks/p21-p28/REPORT.md#prefix-extension) cover exact prompts and aligned prefix reuse on attention, recurrent and hybrid models. Run `make test-cert` with Python 3.9+ and [local Git history](../benchmarks/README.md#verify-the-recorded-runs) to recheck them and the negative cases.
 - **llm.asm:** [the Qwen4 overlay](../llm-asm/README.md#use-the-page-store) uses a binary protocol. `make integration-paged` builds the pinned engine and tests a simulated GPU, including migration through v1. `make -C llm-asm test-replay` rechecks historical 4090 IDs. Neither is a new live GPU run.
-- **Metal:** [the device test](../tests/metal/README.md) verifies private-buffer transfers and a CPU restart. The [receipt](../benchmarks/p21-p28/metal.json) records byte counts and generated IDs.
+- **Metal:** [the device test](../tests/metal/README.md) verifies private-buffer transfers and a CPU restart. The [receipt](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/p21-p28/metal.json) records byte counts and generated IDs.

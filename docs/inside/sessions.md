@@ -65,7 +65,7 @@ Rollback moves the writable name back to a compatible snapshot. Deleting a name 
 
 Ctrl+C asks the [controller](../../bindings/python/context_asm/decode.py) to finish one token and save. A hard kill cannot run that code. Add `--every 64` on each invocation to publish periodic recovery points. If a client streamed past the last durable point, it must discard that tail before appending the resumed output.
 
-The [lifecycle tests](../../benchmarks/p29-p37/results/lifecycle.jsonl) exercised both paths. The interrupted run stopped at 21; the killed worker recovered a committed point at 19. Both matched their own 384-ID controls. Those stop positions depend on scheduling.
+The [lifecycle tests](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/p29-p37/results/lifecycle.jsonl) exercised both paths. The interrupted run stopped at 21; the killed worker recovered a committed point at 19. Both matched their own 384-ID controls. Those stop positions depend on scheduling.
 
 See the [session reference](../sessions.md) for the Python API, private directory permissions, name limits and handoff commands.
 

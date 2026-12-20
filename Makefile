@@ -64,16 +64,20 @@ test-python: paged
 test-rust: paged
 	cargo test --offline --manifest-path bindings/rust/Cargo.toml --target-dir build/rust
 
-test-cert:
+.PHONY: benchmark-data
+benchmark-data:
+	python3 -B benchmarks/recorded.py
+
+test-cert: benchmark-data
 	python3 -B tests/test_cert.py -v
-	@for file in benchmarks/p21-p28/receipts/*.json benchmarks/p21-p28/prefix/*.json; do tools/ctx check "$$file" || exit 1; done
+	@for file in build/recorded/p21-p28/receipts/*.json build/recorded/p21-p28/prefix/*.json; do tools/ctx check "$$file" || exit 1; done
 
 test-report: test-cert test-session-report
 	python3 -B benchmarks/p21-p28/report.py --check-docs --full-grid --request-seconds 32400
 
-test-session-report:
+test-session-report: benchmark-data
 	python3 -B benchmarks/p29-p37/report.py --recorded
-	python3 -B benchmarks/p29-p37/verify_gpu.py benchmarks/p29-p37/results/4090.json
+	python3 -B benchmarks/p29-p37/verify_gpu.py build/recorded/p29-p37/results/4090.json
 
 test-sessions: paged
 	test -f "$(MODEL)" && test -x build/ctx-llama

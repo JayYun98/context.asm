@@ -1,5 +1,0 @@
-source sha256 4bf27730499a68f6a5b726204670590cb3425c9331941dd2036a0ad101af39cb
-tokens 11 16682 33
-prompt sha256 4f680dede3bfe5b8d31a0b2a2b2e5caf4adab06429aae7f5bd52ead9097079b5
-['engine/strata-q4-lite', '--model', 'code-int8.strata', '--ple-gguf', 'ple8.gguf', '--device', '0', '--max-ctx', '131072', '--kv', 'int8', '--vram-reserve', '1536', '--prompts', 'code-prompts.txt', '--gen', '100']
-['engine/strata-q4-lite', '--model', 'code-fp16.strata', '--ple-gguf', 'ple8.gguf', '--device', '0', '--max-ctx', '32768', '--kv', 'fp16', '--chunk', '4096', '--vram-reserve', '1536', '--prompts', 'code-prompts.txt', '--gen', '100']

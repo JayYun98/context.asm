@@ -1,2 +1,0 @@
-['out/context-q4', '--model', 'ultra.strata', '--ple-gguf', 'ple8.gguf', '--device', '0', '--max-ctx', '32768', '--kv', 'fp16', '--chunk', '4096', '--vram-reserve', '1024', '--prompts', 'pressure.csv', '--gen', '100']
-matched 400 reference IDs and 100 post-return IDs; chunks lent and returned: 80

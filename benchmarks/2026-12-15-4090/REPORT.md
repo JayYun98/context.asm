@@ -1,12 +1,12 @@
 # RTX 4090 실측 · 2026-12-15
 
-Vast.ai 단일 RTX 4090(24,564 MiB, PCIe 4.0 x16, 드라이버 610.57.04), Ubuntu 24.04 컨테이너, 호스트 메모리 한도 약 171 GiB. GPU 작업은 순차 실행했다. [집계 스크립트](summarize.py)는 이 디렉터리에서 `python3 summarize.py`로 실행한다.
+Vast.ai 단일 RTX 4090(24,564 MiB, PCIe 4.0 x16, 드라이버 610.57.04), Ubuntu 24.04 컨테이너, 호스트 메모리 한도 약 171 GiB. GPU 작업은 순차 실행했다. [집계 스크립트](summarize.py)는 저장소 루트에서 `make benchmark-data` 후 `python3 benchmarks/2026-12-15-4090/summarize.py`로 실행한다.
 
 **판정:** Strata에서 VRAM을 넘는 본체를 실행했다. context.asm은 RAM과 파일에서 GPU 체크포인트를 복원했지만, 출력 일치 검사를 통과하지 못했다. 두 엔진은 포맷·양자화·출력 길이가 달라 수치를 서로의 가속 배수로 비교할 수 없다.
 
 ## Strata: 본체가 VRAM을 넘는 모델
 
-[공개 Ultra 팩](https://huggingface.co/strata-engine/Qwen4-35B-A3B-Strata/tree/7075570aadec5c33168c9295521d032bc2b83c48) Qwen4-35B-A3B-Ultra.strata 28,078,309,376바이트(26.15 GiB), PLE-Q8_0 21,760,423,792바이트(20.27 GiB). 합계 49.84 GB. [v0.2.30의 strata-q4-lite 0.1.79 CUDA 13](https://github.com/Niko1221/Strata/releases/tag/v0.2.30). 다운로드와 SHA-256은 [fetch.sh](fetch.sh), [검증 기록](fetch.log) 참고.
+[공개 Ultra 팩](https://huggingface.co/strata-engine/Qwen4-35B-A3B-Strata/tree/7075570aadec5c33168c9295521d032bc2b83c48) Qwen4-35B-A3B-Ultra.strata 28,078,309,376바이트(26.15 GiB), PLE-Q8_0 21,760,423,792바이트(20.27 GiB). 합계 49.84 GB. [v0.2.30의 strata-q4-lite 0.1.79 CUDA 13](https://github.com/Niko1221/Strata/releases/tag/v0.2.30). 다운로드와 SHA-256은 [fetch.sh](fetch.sh), [검증 기록](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/2026-12-15-4090/fetch.log) 참고.
 
 - 두 설정 공통: `--device 0 --vram-reserve 1536 --prompts FILE --gen 100`, 자동 expert 배치, MTP·Loop·비전 미사용. [24GB Ultra 실측 설정](https://github.com/Niko1221/Strata/blob/main/docs/bench-results/2026-12-06-standard-rtx-3090-qwen4-ultra/README.md) 참고.
 - INT8: `--max-ctx 131072 --kv int8`, 기본 청크. [배포 인자](https://github.com/Niko1221/Strata/blob/v0.2.30/terminal/tests/data/qwen4/released_argv_0227.json) 참고.
@@ -15,7 +15,7 @@ Vast.ai 단일 RTX 4090(24,564 MiB, PCIe 4.0 x16, 드라이버 610.57.04), Ubunt
 
 ### 실제 코드 입력
 
-[codebench.py](codebench.py)가 Python 3.12 asyncio/base_events.py 앞부분으로 작성한 코드 리뷰 요청. 각 설정에 서로 다른 모델 파일명을 써서 기존 expert 사용 기록 없이 시작했다. 512토큰 워밍업 후 세 길이를 순서대로 3회 순환했다. 각 수치는 중앙값이다. [프롬프트 해시와 명령](code.out) · [INT8 원본](code-int8.log) · [FP16 원본](code-fp16.log)
+[codebench.py](codebench.py)가 Python 3.12 asyncio/base_events.py 앞부분으로 작성한 코드 리뷰 요청. 각 설정에 서로 다른 모델 파일명을 써서 기존 expert 사용 기록 없이 시작했다. 512토큰 워밍업 후 세 길이를 순서대로 3회 순환했다. 각 수치는 중앙값이다. [프롬프트 해시와 명령](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/2026-12-15-4090/code.out) · [INT8 원본](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/2026-12-15-4090/code-int8.log) · [FP16 원본](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/2026-12-15-4090/code-fp16.log)
 
 | 입력 토큰 | INT8 prefill 초 | INT8 tok/s | FP16 prefill 초 | FP16 tok/s |
 |---:|---:|---:|---:|---:|
@@ -27,7 +27,7 @@ INT8은 expert 7,192개(17.65 GiB)를 GPU, 3,048개(5.62 GiB)를 고정 호스�
 
 ### 반복 문구 입력
 
-[strata.py](strata.py)에서 네이티브 토크나이저로 같은 색상 목록 프롬프트를 ID로 변환했다. 55토큰 워밍업 제외 후 길이별 연속 3회 중앙값. [INT8](ultra-int8.log) 다음에 [FP16](ultra-fp16.log)을 실행해 FP16은 앞선 expert 사용 프로필을 이어받았다. 두 실행에서 GPU에 있던 라우팅 비율은 98.6% / 99.7%, nvidia-smi 주기 표본 최고치는 22,954 / 23,086 MiB였다. 실제 코드보다 유리한 수치다.
+[strata.py](strata.py)에서 네이티브 토크나이저로 같은 색상 목록 프롬프트를 ID로 변환했다. 55토큰 워밍업 제외 후 길이별 연속 3회 중앙값. [INT8](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/2026-12-15-4090/ultra-int8.log) 다음에 [FP16](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/2026-12-15-4090/ultra-fp16.log)을 실행해 FP16은 앞선 expert 사용 프로필을 이어받았다. 두 실행에서 GPU에 있던 라우팅 비율은 98.6% / 99.7%, nvidia-smi 주기 표본 최고치는 22,954 / 23,086 MiB였다. 실제 코드보다 유리한 수치다.
 
 | 입력 토큰 | INT8 prefill 초 | INT8 tok/s | FP16 prefill 초 | FP16 tok/s |
 |---:|---:|---:|---:|---:|
@@ -54,8 +54,8 @@ INT8은 expert 7,192개(17.65 GiB)를 GPU, 3,048개(5.62 GiB)를 고정 호스�
 ### 출력 검증: 전체 일치 실패
 
 1. [계측용 바이너리](trace.py)에서 복원 직후 호스트 원본을 별도로 보관하고 전송 버퍼를 0xA5로 채운 뒤 GPU에서 다시 읽어 비교했다. 1,024토큰 히트에서 RAM과 재시작 파일 경로 각각 87,130,112바이트가 일치했다. 워밍업 유무 두 경우 모두 같았다. 전송 대상 밖 상태와 3,072토큰 레코드까지 검증한 것은 아니다.
-2. [워밍업 없음](trace.jsonl)과 [워밍업 있음](warm.jsonl) 모두 RAM 저장 A와 복원 A, 파일 저장 A와 재시작 복원 A는 각 쌍의 ID 100개가 모두 같았다. 하지만 캐시를 끈 A→B→A에서 A끼리 각각 세 번째, 첫 번째 ID부터 달랐다. [check.py](check.py)와 [warmcheck.py](warmcheck.py)의 ID·토큰 조각 전체 비교가 모두 실패했다([trace.err](trace.err), [warm.err](warm.err)).
-3. 계측을 뺀 [기본](native.jsonl)·[긴 입력](long.jsonl) 실행에서도 차이가 있었다. 히트 출력의 길이 포함 토큰 조각 SHA-256이 같은 입력의 캐시 끔 3회 중 하나와 일치한 횟수는 아래와 같다. 16,075는 캐시를 꺼도 세 번의 해시가 두 종류였다. 차이가 난 행을 시간 통계에서 제외하지 않았다.
+2. [워밍업 없음](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/2026-12-15-4090/trace.jsonl)과 [워밍업 있음](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/2026-12-15-4090/warm.jsonl) 모두 RAM 저장 A와 복원 A, 파일 저장 A와 재시작 복원 A는 각 쌍의 ID 100개가 모두 같았다. 하지만 캐시를 끈 A→B→A에서 A끼리 각각 세 번째, 첫 번째 ID부터 달랐다. [check.py](check.py)와 [warmcheck.py](warmcheck.py)의 ID·토큰 조각 전체 비교가 모두 실패했다([trace.err](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/2026-12-15-4090/trace.err), [warm.err](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/2026-12-15-4090/warm.err)).
+3. 계측을 뺀 [기본](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/2026-12-15-4090/native.jsonl)·[긴 입력](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/2026-12-15-4090/long.jsonl) 실행에서도 차이가 있었다. 히트 출력의 길이 포함 토큰 조각 SHA-256이 같은 입력의 캐시 끔 3회 중 하나와 일치한 횟수는 아래와 같다. 16,075는 캐시를 꺼도 세 번의 해시가 두 종류였다. 차이가 난 행을 시간 통계에서 제외하지 않았다.
 
 | 입력 | RAM | 파일 |
 |---:|---:|---:|
@@ -96,7 +96,7 @@ python3 strata.py > strata.out 2> strata.err
 python3 warmcheck.py > warm.jsonl 2> warm.err
 python3 follow.py long > long.jsonl 2> long.err
 python3 codebench.py > code.out 2> code.err
-python3 summarize.py
+python3 summarize.py .
 ```
 
 표본이 작아 p95/p99는 추정하지 않았다. 다중 사용자 처리량, 노드 간 전송, 물리 NVMe 쓰기량, AMD GPU는 이번 측정 범위에 포함되지 않는다.

@@ -48,6 +48,6 @@ def summarize(path):
 
 
 if __name__ == "__main__":
-    here = Path(__file__).parent
+    here = Path(__file__).resolve().parents[2] / "build/recorded/cpu-v1"
     for name in sys.argv[1:] or [here / "stories.json", here / "mamba.json"]:
         summarize(Path(name))

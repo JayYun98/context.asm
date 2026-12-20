@@ -15,7 +15,8 @@ import probe
 import sharing
 from ctx_cert import require, same_ids, verify
 
-DIR = Path(__file__).parent
+HERE = Path(__file__).resolve().parent
+DIR = HERE.parents[1] / "build/recorded/p21-p28"
 NAMES = {"stories": "Stories15M Q8_0", "mamba": "Mamba 130M F16",
          "qwen35": "Qwen3.5 0.8B Q4_K_M", "qwen35-chunk": "Qwen3.5 0.8B Q4_K_M, chunk32"}
 
@@ -26,7 +27,7 @@ def load(path):
 
 
 def engine_article():
-    return (DIR.parents[1] / "docs" / "inside" / "engines.md").read_text()
+    return (HERE.parents[1] / "docs" / "inside" / "engines.md").read_text()
 
 
 def gather(prefix=""):
@@ -142,7 +143,7 @@ def check_tables(certs, groups):
     with redirect_stdout(output):
         compare(certs, groups)
     tables = output.getvalue().strip()
-    details = (DIR / "REPORT.md").read_text()
+    details = (HERE / "REPORT.md").read_text()
     require(tables.split("\n\n", 1)[0] in engine_article(), "engine article timing summary differs from raw data")
     require(tables in details, "REPORT timings or ranges differ from raw data")
     manifest = dict(line.split(maxsplit=1)[::-1] for line in
@@ -226,7 +227,7 @@ def main(args):
     endurance.check_duration(pressure, args.min_seconds, args.request_seconds, args.full_grid)
     if args.check_docs and not args.pressure:
         table = summary[summary.index("| Profile |"):].strip()
-        require(table in (DIR / "REPORT.md").read_text(), "pressure percentiles differ from raw data")
+        require(table in (HERE / "REPORT.md").read_text(), "pressure percentiles differ from raw data")
         total = sum(len(s["samples"]) * certs[b["name"]]["steps"]
                     for b in pressure["blocks"] for s in b["sessions"])
         require(f"{total:,} generated IDs" in engine_article(), "engine article pressure count differs from raw data")

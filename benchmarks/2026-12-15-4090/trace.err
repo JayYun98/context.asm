@@ -1,5 +1,0 @@
-Traceback (most recent call last):
-  File "/root/ctx/check.py", line 30, in <module>
-    assert cold[0]==cold[2]==ram[0]==ram[2]==seed[0]==disk[0] and cold[1]==ram[1]
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-AssertionError

@@ -1,6 +1,59 @@
-/build/
-/.ctx-sessions/
+# Native builds, packaged workers and local toolchains
+build/
 /bindings/rust/target/
+/bindings/rust/Cargo.lock
+*.o
+*.a
+*.so
+*.so.[0-9]*
+*.dylib
+.venv/
 __pycache__/
-*.pyc
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Model weights, cache domains and private inference state
+/models/
+/weights/
+*.gguf
+*.gguf.part
+*.safetensors
+context.domain
+.ctx-sessions/
+# The v1 writer renames .tx-<8 hex digits> to ctx-<8 hex digits>.
+[.c]tx-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]
+ctx.pages
+ctx.index
+.ctx.index.next
+ctx.stats.json
+.ctx.stats.*
+heads.json
+catalog.lock
+
+# Benchmark output. The restricted DeepSeek manifest is a pinned input.
+results/
+/runs/
+/artifacts/
+*.log
+/benchmarks/**/*.csv
+/benchmarks/**/*.tsv
+/benchmarks/**/*.json
+!/benchmarks/p29-p37/1214-replay.json
+/benchmarks/**/*.jsonl
+/benchmarks/**/*.gz
+/benchmarks/**/*.gpu
+/benchmarks/**/*.ok
+/benchmarks/**/*.out
+/benchmarks/**/*.err
+/benchmarks/**/*.status
+/benchmarks/**/runtime.sha256
+
+# Machine-local files
+/llm-asm/.inspect/
+/WORK.md
+.env
+.env.*
+!.env.example
+!.env.sample
 .DS_Store

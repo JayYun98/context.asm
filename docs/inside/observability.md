@@ -2,13 +2,14 @@
 
 A dashboard shows a 50% hit rate. Did the last request reuse half its prompt? Did it skip all prefill? Did anything reach disk? That percentage alone cannot answer any of those questions.
 
-Try the recorded four-request run from the repository root with Python 3.9+. You do not need the model:
+Try the recorded four-request run from a [Git checkout with history](../../benchmarks/README.md#verify-the-recorded-runs) with Make and Python 3.9+. You do not need the model:
 
 ```sh
-tools/ctx top benchmarks/p21-p28/demo.stats.json --once
+make benchmark-data
+tools/ctx top build/recorded/p21-p28/demo.stats.json --once
 ```
 
-The snapshot age changes. The numbers below come from the [recorded JSON](../../benchmarks/p21-p28/demo.stats.json).
+The snapshot age changes. The numbers below come from the [recorded JSON](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/p21-p28/demo.stats.json).
 
 ```text
 #4  ram   18/18 reused   0 evaluated
@@ -32,10 +33,10 @@ The two admissions also wrote 464,136 bytes of page data. No subsequent request 
 
 A worker can silently reject a checkpoint and recompute the entire prompt. The final answer might look perfect. A worker can also restore all expected bytes but choose a different next token. One test needs to catch both.
 
-Run this on a saved [Stories15M report](../../benchmarks/p21-p28/receipts/stories.json):
+Run this on a saved [Stories15M report](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/p21-p28/receipts/stories.json):
 
 ```sh
-tools/ctx check benchmarks/p21-p28/receipts/stories.json
+tools/ctx check build/recorded/p21-p28/receipts/stories.json
 ```
 
 The [verifier](../../tools/ctx_cert.py) checks the expected source, restored positions and byte counts, then compares every generated ID and the decoded text with the reference. It also checks timing consistency. A single matching first token does not establish parity for the remaining 63. For a new executable, use [`ctx certify`](../certification.md#run-the-gate) to collect the report first.
