@@ -16,7 +16,9 @@ Pick the question first. **Restart latency** includes loading a new worker. **Pr
 
 Run from the repository root with Git, Make and Python 3.9+. The source tree contains the benchmark programs, their pinned inputs and the reports. The [original measurements](https://github.com/JayYun98/context.asm/tree/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks) live in Git history.
 
-`make benchmark-data` unpacks replay inputs from that revision to `build/recorded/`. The Make targets below do this automatically. A full clone works offline. For a shallow clone, fetch the snapshot once with `git fetch origin ce926a2179e599ab393396ca5730c9d0c860ae46`. A source ZIP has no Git history. You can still build the library and run the native tests from it.
+`make benchmark-data` unpacks replay inputs from that revision to `build/recorded/`. The Make targets below do this automatically. Each run verifies the file names and contents against the snapshot. If local inputs differ, move `build/recorded/` aside and rerun `make benchmark-data`. The command never overwrites an existing set of inputs.
+
+A full clone works offline. For a shallow clone, fetch the snapshot once with `git fetch origin ce926a2179e599ab393396ca5730c9d0c860ae46`. A source ZIP has no Git history. You can still build the library and run the native tests from it.
 
 ```sh
 make -s test-session-report
