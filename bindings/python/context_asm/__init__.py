@@ -221,12 +221,14 @@ class Cache:
                                  length, patches, len(rows)))
         _check(self._lib.cc_status(handle))
 
-    def export(self, ids):
+    def export(self, ids, *, exact=False):
         key = _ids(ids)
         with mmap.mmap(-1, self.config.record_limit) as buf:
             addr = C.addressof(C.c_char.from_buffer(buf))
             result = self._lib.cc_export(self._handle(), key, len(key), addr, len(buf))
-            return buf[:result.bytes] if result.tokens else None
+            if not result.tokens or (exact and result.tokens != len(key)):
+                return None
+            return buf[:result.bytes]
 
     def import_record(self, data, *, persist=False):
         rec = Record.decode(data)
