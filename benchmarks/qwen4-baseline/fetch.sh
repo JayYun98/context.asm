@@ -1,5 +1,9 @@
+#!/bin/sh
 set -eu
-cd /root/ctx
+if [ ! -x ./qwen35 ] || [ ! -x ./q4trace ]; then
+  echo "Run in the prepared scratch directory with qwen35 and q4trace." >&2
+  exit 2
+fi
 if ! command -v curl >/dev/null || ! command -v python3 >/dev/null; then
  export DEBIAN_FRONTEND=noninteractive
  apt-get update -qq

@@ -34,6 +34,12 @@ Run commands from the repository root. Use Linux x86-64 for native targets. Star
 
 Use the disk fixture from `make integration` only for tests. For real models, [build with a private cache domain](llm-asm/README.md#optional-disk-build).
 
+If a container blocks `io_uring_setup`, run the [ring test in QEMU](tests/run-paged-io-vm.sh). Use a local Linux amd64 image with GCC, static libc, binutils, Python 3 and `qemu-system-x86_64`. The script starts a guest with no network and reads a Linux x86-64 kernel from `PC_IO_KERNEL` or `build/io-vm/vmlinuz-virt`.
+
+```sh
+PC_IO_IMAGE=your-local-image PC_IO_KERNEL=/path/to/bzImage tests/run-paged-io-vm.sh
+```
+
 ## Changes to an adapter
 
 Show a cold control and a real hit. Compare the entire generated ID sequence under the same execution profile. Include the number of positions the engine actually restored. A cold fallback can reproduce the output while hiding a failed restore.

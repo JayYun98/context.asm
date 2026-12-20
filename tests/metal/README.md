@@ -12,9 +12,9 @@ cc -O2 -I. -Wall -Wextra -Werror tests/metal/roundtrip.c build/libcontext-paged.
 On the Mac, in the same revision:
 
 ```sh
-mkdir -p build/p21-local
+mkdir -p build/metal
 xcrun clang -O2 -fobjc-arc -fmodules -Wall -Wextra -Werror tests/metal/blit.m \
-  -framework Metal -framework Foundation -o build/p21-local/metal-blit
+  -framework Metal -framework Foundation -o build/metal/metal-blit
 python3 tests/metal/replay.py --container NAME --repo /work/repo \
   build/ctx-llama /path/inside/container/to/model.gguf
 ```

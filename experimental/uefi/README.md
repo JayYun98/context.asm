@@ -1,6 +1,6 @@
 # UEFI checkpoint storage
 
-Run from the repository root in the Linux amd64 `llmasm-core-checks:qemu` image:
+Run from the repository root on Linux x86-64:
 
 ```sh
 make -C experimental/uefi

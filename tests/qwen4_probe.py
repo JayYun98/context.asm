@@ -1,6 +1,6 @@
 """Cold native SM86/89 Qwen4 A/B/A probe. Run from the context.asm root:
 
-python3 -B tests/parity/p8_probe.py main.gguf ple.gguf --gpu 0
+python3 -B tests/qwen4_probe.py main.gguf ple.gguf --gpu 0
 Repeat with --warm or --a 166 --b 270, and --a 4010 --b 4010 --tokens 24.
 Add --values --tokens 4 to compare last-row residuals and full logits bitwise.
 Extra DMA synchronizes the device; always retest without --values.
@@ -13,13 +13,12 @@ import os
 from pathlib import Path
 import struct
 import subprocess
-import sys
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[2]
-ENGINE = ROOT / "llm-asm/build/upstream/00-engine/kernels/sm86/qwen35-moe"
-sys.path.insert(0, str(ROOT / "tests"))
 from gpu_parity import run
+
+ROOT = Path(__file__).resolve().parents[1]
+ENGINE = ROOT / "llm-asm/build/upstream/00-engine/kernels/sm86/qwen35-moe"
 
 
 def prompt(tag, repeats):

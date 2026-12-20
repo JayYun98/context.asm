@@ -1,11 +1,12 @@
 #!/bin/sh
-# Usage: PC_IO_KERNEL=/path/to/x86_64/bzImage tests/run-paged-io-vm.sh [static-elf]
+# Usage: PC_IO_IMAGE=name PC_IO_KERNEL=/path/to/bzImage tests/run-paged-io-vm.sh [static-elf]
 set -eu
 [ "$#" -le 1 ] || exit 2
 root=$(CDPATH='' cd "$(dirname "$0")/.." && pwd)
-work="$root/build/p23-worker"
+work="$root/build/io-vm"
 kernel=${PC_IO_KERNEL:-"$work/vmlinuz-virt"}
 [ -r "$kernel" ] || { echo "Set PC_IO_KERNEL to a Linux x86-64 bzImage" >&2; exit 2; }
+: "${PC_IO_IMAGE:?set PC_IO_IMAGE to a local amd64 image with GCC, Python 3 and QEMU}"
 mkdir -p "$work"
 run=$(mktemp -d "$work/vm.XXXXXXXX")
 cleanup() {
@@ -27,7 +28,7 @@ fi
 
 docker run --rm -i --pull=never --platform linux/amd64 --network none \
     --name "ctx-io-${run##*/}" -v "$run:/work" -w /work -e TMPDIR=/work \
-    "${PC_IO_IMAGE:-llmasm-core-checks:cc18}" sh -eu <<'CONTAINER'
+    "$PC_IO_IMAGE" sh -eu <<'CONTAINER'
 if [ ! -f test ]; then
     gcc -std=c11 -Wall -Wextra -Werror -O2 -ffreestanding -fno-stack-protector \
         -fPIC -fno-builtin -fvisibility=hidden -c paged/io.c
@@ -59,7 +60,7 @@ int main(void) {
     }
     int status;
     if (child > 0 && waitpid(child, &status, 0) == child)
-        printf("\nP23 guest wait status %d\n", status);
+        printf("\nio_uring guest wait status %d\n", status);
     fflush(stdout);
     reboot(RB_POWER_OFF);
     return 1;
@@ -88,5 +89,5 @@ timeout 120 qemu-system-x86_64 -accel tcg -cpu max -m 512 -nic none \
     -display none -serial stdio -no-reboot -kernel kernel -initrd guest.cpio \
     -append 'console=ttyS0 quiet panic=1' > serial.log || { cat serial.log; exit 1; }
 cat serial.log
-tr -d '\r' < serial.log | grep -qx 'P23 guest wait status 0'
+tr -d '\r' < serial.log | grep -qx 'io_uring guest wait status 0'
 CONTAINER

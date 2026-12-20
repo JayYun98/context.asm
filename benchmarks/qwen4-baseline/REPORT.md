@@ -63,14 +63,32 @@ INT8은 expert 7,192개(17.65 GiB)를 GPU, 3,048개(5.62 GiB)를 고정 호스�
 | 4,075 | 2/3 | 2/3 |
 | 16,075 | 1/3 | 2/3 |
 
-캐시를 끈 기준선 자체가 불안정해 캐시 효과와 엔진 차이를 분리할 수 없다. 다음 검증은 캐시를 끈 동일 요청의 최초 불일치 직전 상태와 logits 비교, 그 후 같은 조건의 3,072토큰 복원 비교다. 이 결과로 출력 동등성이나 배포 준비를 주장할 수 없다.
+캐시를 끈 기준선 자체가 불안정해 캐시 효과와 엔진 차이를 분리할 수 없다. 이 결과는 출력 동등성을 입증하지 않는다. [후속 실험](../qwen4/REPORT.md)에서 원인을 좁혀 수정하고 다시 측정했다.
 
 ## 재현 메모
 
-새 작업 디렉터리에서 오버레이 설치 후 Linux x86-64에서 실행한다. 도메인은 본 실험의 두 샤드와 설정 전용이다.
+이 불일치는 수정 전 버전에서 나타났다. 저장소 루트에서 당시 소스만 별도 폴더에 꺼낸다. 두 저장소 모두 Git 이력이 필요하다. `../llm.asm`에는 `db1c051` 커밋이 있어야 한다.
 
 ```sh
-sh llm-asm/install.sh
+set -eu
+suite="$PWD/benchmarks/qwen4-baseline"
+upstream=$(cd ../llm.asm && pwd)
+mkdir -p build
+work=$(mktemp -d "$PWD/build/qwen4-baseline.XXXXXXXX")
+git archive --output="$work/source.tar" e21174f09a55a1e748fbd3a1088b9b79750af85b Makefile src llm-asm tests/gpu_parity.py
+tar -xf "$work/source.tar" -C "$work"
+cd "$work"
+sh llm-asm/install.sh "$upstream"
+mkdir -p build/trace run
+cp "$suite/trace.py" build/trace/
+cp "$suite/trace.sh" .
+cp "$suite"/*.py "$suite/fetch.sh" tests/gpu_parity.py run/
+```
+
+Linux x86-64에서 방금 만든 폴더를 작업 디렉터리로 사용한다. 도메인은 이 실험의 두 샤드와 설정 전용이다.
+
+```sh
+set -eu
 make build/context.o
 python3 - <<'PY'
 from pathlib import Path
@@ -78,15 +96,17 @@ import hashlib
 Path("llm-asm/context.domain").write_bytes(hashlib.sha256(b"ctx-e21174f/9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1832/419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4/fp16-512-no-mtp-32768").digest())
 PY
 make -s -C llm-asm Q4_DISK=1 test all
-mkdir -p build/vast-4090
-cp benchmarks/qwen4-baseline/trace.py build/vast-4090/
-sh benchmarks/qwen4-baseline/trace.sh
+sh trace.sh
+sha256sum llm-asm/build/disk/qwen35
+cp llm-asm/build/disk/qwen35 build/trace/q4trace run/
 ```
 
-본 실행의 qwen35 SHA-256은 `a2efed1b808f3b547b223cff8acfb0fbc10d3c342ba3339a32f2aa547e2d62b0`. 별도 q4trace는 검증 전용이며 속도 측정에는 쓰지 않았다. 이 폴더의 Python 스크립트, fetch.sh, [gpu_parity.py](../../tests/gpu_parity.py), llm-asm/build/disk/qwen35, build/vast-4090/q4trace를 GPU 호스트의 새 /root/ctx에 함께 둔다. 저장소와 프로필이 비어 있는 상태에서 시작한다. GPU 번호는 호스트마다 다시 확인한다. 아래 검사는 각각 실행하고 종료 상태를 보관한다.
+당시 `qwen35`의 SHA-256은 `a2efed1b808f3b547b223cff8acfb0fbc10d3c342ba3339a32f2aa547e2d62b0`이다. `q4trace`는 검증 전용이며 속도 측정에 쓰지 않았다.
+
+GPU 호스트에서 `run/` 폴더로 이동한다. `fetch.sh`는 모델 파일과 엔진을 내려받는다. 아래 `GPU` 값은 장비에 맞게 바꾼다. 각 검사 결과는 이 폴더 안에만 저장한다.
 
 ```sh
-cd /root/ctx
+cd run
 sh fetch.sh
 export GPU=2
 python3 native.py smoke > smoke2.jsonl

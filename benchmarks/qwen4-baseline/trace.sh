@@ -1,5 +1,6 @@
+#!/bin/sh
 set -eu
-cd build/vast-4090
+cd build/trace
 python3 trace.py
 eng=../../llm-asm/build/upstream/00-engine/kernels/sm86/qwen35-moe
 obj=$eng/build-disk

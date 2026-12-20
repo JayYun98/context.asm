@@ -67,7 +67,9 @@ if __name__ == "__main__":
     parser.add_argument("model")
     parser.add_argument("--linux", action="store_true")
     parser.add_argument("--repo", default="/work/repo")
-    parser.add_argument("--container", default="ctx-p28-dev")
-    parser.add_argument("--blit", default="build/p21-local/metal-blit")
+    parser.add_argument("--container")
+    parser.add_argument("--blit", default="build/metal/metal-blit")
     opts = parser.parse_args()
+    if not opts.linux and not opts.container:
+        parser.error("provide --container with the Linux test container name")
     (linux if opts.linux else mac)(opts)

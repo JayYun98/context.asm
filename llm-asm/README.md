@@ -80,3 +80,5 @@ python3 tests/gpu_parity.py llm-asm/build/disk/qwen35 "$MODEL" "$PLE" --disk
 ```
 
 For the disk command, generate the namespace with the runner's 512-token chunk, FP16 KV and 4096-token maximum. The runner uses a fresh directory, a single GPU and greedy generation. It checks token pieces and READY counts, not internal GPU bytes or timing.
+
+To investigate a mismatch with caching disabled, run the [Qwen4 probe](../tests/qwen4_probe.py) against an SM86 or SM89 disk build. It compares A/B/A outputs and can also capture residuals and logits. The extra copies affect timing.
