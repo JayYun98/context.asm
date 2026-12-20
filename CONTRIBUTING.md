@@ -18,7 +18,7 @@ Start with a failing input or a reproducible workload. For a restore bug, includ
 
 Put new traces, model files and test stores under `build/`. Use a fresh directory for each run. The [benchmark index](benchmarks/README.md#verify-the-recorded-runs) explains how to replay historical measurements under `build/recorded/`. Keep that directory separate from new measurements.
 
-Stage new source and documentation files before you run `make check-repo`. It checks local Markdown links and headings against tracked paths and reports tracked files that match the repository's ignore rules. A link to a private file fails even if the file exists on your machine.
+Stage new files before running `make check-repo`. It rejects tracked files that match `.gitignore`, links to private files and broken Markdown paths or headings. It also checks links to archived measurements against local Git history. In a shallow clone it lists the revisions it could not check.
 
 To share a source snapshot, commit the intended changes, then run:
 
