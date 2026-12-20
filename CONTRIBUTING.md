@@ -20,6 +20,17 @@ Put new traces, model files and test stores under `build/`. Use a fresh director
 
 Stage new source and documentation files before you run `make check-repo`. It checks local Markdown links and headings against tracked paths and reports tracked files that match the repository's ignore rules. A link to a private file fails even if the file exists on your machine.
 
+To share a source snapshot, commit the intended changes, then run:
+
+```sh
+make check-repo
+mkdir -p build/dist
+rev=$(git rev-parse --short HEAD)
+git archive --prefix=context.asm/ --output="build/dist/context.asm-$rev.tar.gz" HEAD
+```
+
+The archive contains the committed tree. It omits Git history, uncommitted edits and local stores. After extraction, run `make check-native` inside `context.asm/` on Linux x86-64.
+
 ## Choose a check
 
 Run these from the repository root. Neither command needs a model, a GPU or network access.
@@ -50,6 +61,8 @@ For a focused change, choose a smaller check below. For instance, `make test-ses
 | `make -C experimental/uefi test` | [Checkpoint storage before boot](experimental/uefi/README.md) in QEMU with OVMF and mtools |
 
 Use the disk fixture from `make integration` only for tests. For real models, [build with a private cache domain](llm-asm/README.md#optional-disk-build).
+
+If you move a [llama-server build](docs/sessions.md#save-a-llama-server-slot), copy the entire server `bin/` directory, including the shared libraries. Pass `SERVER_LIBRARY_PATH="$PWD/build/server/bin"` to `make test-slots` to select those libraries for the server process alone.
 
 If a container blocks `io_uring_setup`, run the [ring test in QEMU](tests/run-paged-io-vm.sh). Use a local Linux amd64 image with GCC, static libc, binutils, Python 3 and `qemu-system-x86_64`. The script starts a guest with no network and reads a Linux x86-64 kernel from `PC_IO_KERNEL` or `build/io-vm/vmlinuz-virt`.
 

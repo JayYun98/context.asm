@@ -48,7 +48,9 @@ For a Mac or another host with Docker, first run the Linux build above. Then pac
 make -C llama-cpp runtime
 ```
 
-Copy `build/ctx-runtime` as a directory to the host. The target needs a fresh output directory. Use `RUNTIME=/path/to/new-directory` for a second package. The launcher uses an existing local Linux amd64 image with glibc, libstdc++, `/bin/sh` and GNU `sha256sum`. Choose an image compatible with the build, for example the same local image you used to compile it.
+Copy the entire `build/ctx-runtime/` directory to the host. For a second package, pass `RUNTIME=/path/to/new-directory`. The libraries can still refer to the original build directory. The [launcher](run-container) verifies the package checksums and sets `LD_LIBRARY_PATH` to the mounted package for that process.
+
+Choose an existing Linux amd64 image with glibc, libstdc++, `/bin/sh` and GNU `sha256sum`, such as the image used to compile the worker.
 
 ```sh
 export CTX_IMAGE=your-local-build-image
