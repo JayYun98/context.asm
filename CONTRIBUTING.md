@@ -1,0 +1,35 @@
+# Contributing to context.asm
+
+Start with a failing input or a reproducible workload. For a restore bug, include the model digest, engine revision, sampler settings, prompt shape and the first mismatched token position. Replace sensitive prompts with a small public example. Keep private checkpoints and credentials out of issues and commits.
+
+[Open an issue](https://github.com/JayYun98/context.asm/issues/new) for a reproducible bug or a proposed adapter. For a sensitive report, contact the [maintainer](https://github.com/JayYun98) privately before posting details.
+
+## Choose a check
+
+Run commands from the repository root. Use Linux x86-64 for native targets. Start with `make test-session-report` for changes to the [restart results](benchmarks/p29-p37/REPORT.md). It reads saved traces and requires only Make and Python 3.9+.
+
+| Command | What it checks |
+|---|---|
+| `make test` | Cache lookups, eviction, damaged records, asynchronous reads, expert placement, and loopback TCP |
+| `make test-paged test-ring` | Page sharing, copy-on-write, fault recovery, device placement and async I/O |
+| `make test-python test-rust` | Bindings, CLI, terminal and page format compatibility |
+| `make test-cert` | Offline engine receipts and negative cases, no model needed |
+| `make test-report` | Recompute the CPU tables, verify every replay group, and check the stored pressure trace offline |
+| `make integration-paged` | Pinned llm.asm build, mock GPU and v1 migration |
+| `make test-abi` | C11 consumer, ELF dependencies, v1 symbols and a saved record from `d82ed06` |
+| `make test-sessions MODEL=build/stories.gguf` | Real session handoff, terminal controls, Ctrl+C, crash recovery and grammar replay with a built adapter |
+| `make test-slots MODEL=build/stories.gguf SERVER=/path/to/llama-server` | Kill and restart the server. Check exact slot reuse and 48 IDs |
+| `make test-cuda` | Pinned staging buffers, async transfers, pressure and reallocation on a visible NVIDIA GPU |
+| `make -C llama-cpp test MODEL=../build/stories.gguf` | CPU generation, prefix validation, process restart, suffix reuse, rejected state and TCP migration |
+| `python3 benchmarks/cpu-v1/summarize.py` | Recheck saved token IDs and TTFT without an engine or model |
+| `make integration` | The [llm.asm adapter](llm-asm/README.md) after installation, with simulated GPU transfers |
+| `make -C llm-asm test-replay` | Replay the original and corrected Qwen4 GPU ID logs without a GPU |
+| `make -C uefi test` | [Checkpoint storage before boot](uefi/README.md) in QEMU with OVMF and mtools |
+
+Use the disk fixture from `make integration` only for tests. For real models, [build with a private cache domain](llm-asm/README.md#optional-disk-build).
+
+## Changes to an adapter
+
+Show a cold control and a real hit. Compare the entire generated ID sequence under the same execution profile. Include the number of positions the engine actually restored. A cold fallback can reproduce the output while hiding a failed restore.
+
+Describe changes to [ABI 1](docs/cache.md#abi-1), saved records or the [page catalog](docs/paged.md#storage-format-and-recovery). Link the relevant test and list any hardware paths you could not run. See the [adapter checks](docs/certification.md) for the inputs and the [benchmark index](benchmarks/README.md) for comparable runs.

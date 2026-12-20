@@ -1,0 +1,52 @@
+# Benchmark index
+
+Pick the question first. **Restart latency** includes loading a new worker. **Prompt time to first token** starts after the model loads. **Decode rate** measures the intervals after the first token. The reports use different models and workloads.
+
+| Question | Recorded result | Method and data |
+|---|---|---|
+| Does a new worker sample the same continuation? | 7,936 matching IDs, including 3,129 after restart | [CPU generation](p29-p37/REPORT.md#local-generation) |
+| How much does a second checkpoint write? | 22.24% of the logical state for the long Stories15M run. Mamba wrote 100% in the short test. | [Page reuse](p29-p37/REPORT.md#what-changed-on-disk) |
+| Can a worker recover after a kill? | The last published generation survived. A separate server slot replay matched 48 IDs. | [Interrupts and server restart](p29-p37/REPORT.md#interrupts-and-server-restart) |
+| Does returning to a prompt skip work? | 38,400 matching IDs over 600 requests with three CPU models | [Prompt replay](p21-p28/REPORT.md#timed-replays) |
+| Can an arbitrary prefix change the answer? | Yes. One early run diverged at ID 60, even without saving state. | [Regression and boundary policy](p21-p28/REPORT.md#why-exact-prompt-matching-is-the-default) |
+| What happens when RAM fills? | 77 restarts, 10,586 evictions and 1,777,664 matching IDs | [Pressure test](p21-p28/REPORT.md#checkpoint-churn-and-restarts) |
+| How did the original whole-record cache perform? | Earlier CPU baseline with a different state layout | [ABI 1 measurements](cpu-v1/REPORT.md) |
+
+## Verify the recorded runs
+
+Run these from the repository root with Make and Python 3.9+. They read checked-in inputs. They do not load weights or rent hardware.
+
+```sh
+make -s test-session-report
+make -s test-report
+python3 benchmarks/4090-p8/summarize.py
+```
+
+The first command checks restart IDs and the restricted GPU replay. The second includes the first, checks the prompt tables against the README and verifies the stored pressure trace. The third recalculates the Qwen4 comparison below. To collect new data, follow the [CPU restart protocol](p29-p37/REPORT.md#reproduce) or the [prompt protocol](p21-p28/REPORT.md#reproduce-the-comparison).
+
+## Qwen4 on an RTX 4090
+
+The Qwen4-35B-A3B Ultra weights alone occupied **26.15 GiB** on disk. The test card had **23.99 GiB** of VRAM. Both builds used the [same generation loop](../q4/runner.cpp) and Strata v0.2.30 CUDA kernels. We switched between the [context.asm expert pool](../q4/pool.cpp) and Strata's `ElasticExperts`. Prefix reuse was off in both builds.
+
+| KV format | Input tokens | context.asm (tok/s) | Strata (tok/s) | Decode rate change |
+|---|---:|---:|---:|---:|
+| INT8 | 1,115 | 128.17 | 120.59 | +6.29% |
+| INT8 | 4,075 | 125.52 | 113.66 | +10.43% |
+| INT8 | 16,075 | 116.20 | 106.37 | +9.24% |
+| FP16 | 1,115 | 110.40 | 102.92 | +7.27% |
+| FP16 | 4,075 | 122.17 | 107.17 | +14.00% |
+| FP16 | 16,075 | 102.07 | 98.56 | +3.56% |
+
+Each row shows the median of five runs after warmup. Each request generated 100 greedy tokens. Decode timing covered the 99 tokens after the first. **All 4,000 paired token IDs matched** across validation and timed runs.
+
+Each pair ran sequentially on the same RTX 4090. The instance restarted between KV formats and received a different card. See the [full report](4090-p8/REPORT.md) for run order, ranges, prefill times, and reproduction steps.
+
+The [first llm.asm experiment](2026-12-15-4090/REPORT.md) found an output mismatch. The [corrected run](4090-p8/REPORT.md) covers that fix and file prefetch separately. Both reports are in Korean. [Build the Qwen4 runner](../q4/README.md) or [use the llm.asm overlay](../llm-asm/README.md).
+
+## DeepSeek on an RTX 4090
+
+The [DeepSeek 4.1 driver](../ds41/README.md) can fetch verified GGUF ranges on demand. On an RTX 4090, we staged 22.43 GB of DeepSeek-V4.1-Flash-1214 UD-Q2_K_XL and fetched another 0.99 GB during inference. Eight offline requests and two prefix checkpoint runs reproduced the online result, `[20, 201, 20, 13]`. The seven warm offline requests had a median of **1.68 tok/s** over just three intervals each. The host exposed two usable CPUs. [Read the limited replay and CUDA results](p29-p37/REPORT.md#rtx-4090).
+
+An [earlier diagnostic](4090-ds41/diagnostic-2026-12-20/README.md) compared context.asm, Project Maya and llama.cpp on another host. The [full 192-ID comparison](4090-ds41/REPORT.md) still needs the complete verified model.
+
+The restricted index covers one fixed input. These runs establish a prompt checkpoint replay. They do not test mid-generation sampler recovery on the GPU. [Read the range loader contract](../ds41/README.md#optional-http-ranges-p37).

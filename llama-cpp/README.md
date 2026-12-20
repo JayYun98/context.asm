@@ -1,12 +1,14 @@
-# Resume a llama.cpp prompt on CPU
+# Run llama.cpp on CPU
 
 The [adapter](checkpoint.cpp) links to the public [context.asm C ABI](../context.h) and llama.cpp's sequence API. The example uses one causal decoder sequence and a single GGUF. It runs on Linux x86-64 with no GPU or background service.
 
 ## Build
 
-Install GNU Make, binutils, NASM, GCC with C++17 support, CMake, Ninja, Git, curl and Python 3.9+. Start in the context.asm root with a fresh build directory. If you already have the pinned source, skip the clone.
+Install GNU Make, binutils, NASM, GCC with C++17 support, CMake, Ninja, Git, curl, GNU coreutils and Python 3.9+. If you are already in the context.asm checkout, skip the first two lines. If you have the pinned source at `build/llama`, skip the second clone. The build uses CPU only.
 
 ```sh
+git clone https://github.com/JayYun98/context.asm.git
+cd context.asm
 git clone --filter=blob:none https://github.com/ggml-org/llama.cpp build/llama
 git -C build/llama checkout --detach 4fd791031e645eb8627aeac5fcc720a0826fe276
 make -C llama-cpp
@@ -14,14 +16,18 @@ make -C llama-cpp
 
 Override `LLAMA_SRC`, `LLAMA_BUILD` or `JOBS` on the make command if needed. Paths are relative to `llama-cpp/`. The driver links the static cache core and loads the llama.cpp shared libraries from the build directory. Keep that build together. The SHA-256 and JSON code come from the pinned engine's vendor directory.
 
-To pause after generating tokens, use [named sessions](../docs/sessions.md). The prompt driver below caches the input before sampling.
-
-## Try A → B → A
+Download the sample model and verify its checksum:
 
 ```sh
 curl -fL 'https://huggingface.co/ggml-org/models/resolve/499bc8821c6b12b4e53c5bffcb21ec206f212d81/tinyllamas/stories15M-q8_0.gguf' -o build/stories.gguf
 echo '2eda49203f2f044f3dddf29a7dd7cc861ef5a0340f518a19613d73ba6d9c06b6  build/stories.gguf' | sha256sum -c -
+```
 
+Expect `build/stories.gguf: OK`. To continue after stopping a worker, [run the session example](../examples/README.md). For prompt reuse before sampling, continue below.
+
+## Try A → B → A
+
+```sh
 build/ctx-llama build/stories.gguf build/my-cache 12 <<'EOF'
 Once upon a time, a little girl named Lily had a big red ball.
 A tiny purple bird lived inside an old clock.
@@ -36,7 +42,7 @@ With an empty directory the first process reports `cold → cold → file → ra
 
 ## Reuse a build with Docker
 
-For a Mac or another host with Docker, first run the Linux build above. Then package the executable and the four shared libraries from that build:
+For a Mac or another host with Docker, first run the Linux build above. Then package the worker, the engine and page libraries, and the CLI:
 
 ```sh
 make -C llama-cpp runtime
@@ -87,7 +93,28 @@ tools/ctx top build/pages --once
 tools/ctx verify build/pages
 ```
 
-Expect `cold → cold → ram → ram` with the default budget. The driver writes each new checkpoint to disk on admission. Leave the directory in place and run again with `--ram-bytes 0` to read every checkpoint from the file. File hits can come from the OS page cache. Pass `--stats` and run `tools/ctx top build/pages` in another terminal for a live view.
+Expect `cold → cold → ram → ram` with the default budget. The driver writes each new checkpoint to disk on admission. Leave the directory in place and run again with `--ram-bytes 0` to read every checkpoint from the file. File hits can come from the OS page cache.
+
+The last request in this [recorded run](../benchmarks/p21-p28/demo.stats.json) reused all 18 prompt tokens. The snapshot age changes each time you inspect it.
+
+```text
+context.asm    snapshot    39h ago
+#4  ram   18/18 reused   0 evaluated
+TTFT 0.20 ms    Lookup 0.15 ms    Decode 307.6 tok/s
+
+Device   off
+RAM      [+...........................]   512 KiB /   64 MiB
+File     [+...........................]   512 KiB /  512 MiB
+
+Hits     2/4    RAM 2    File 0    Device 0    Mixed 0
+Saved    2 checkpoints    8/8 unique pages    0 evicted
+Reuse    36 tokens    0 prefetched this request
+File     0 B read    453 KiB written
+```
+
+Run `tools/ctx top build/pages` in a second terminal for live updates. Press Space to pause and `q` to quit. To see the example without installing a model, run `tools/ctx top benchmarks/p21-p28/demo.stats.json --once`.
+
+### Page store options
 
 | Option | Default | Effect |
 |---|---:|---|
@@ -137,6 +164,8 @@ Run `tools/ctx certify build/ctx-llama build/stories.gguf --report build/stories
 2. For exact prompts, call `restore_prompt` with the full key. Use its returned scores or run the entire prefill and `capture_prompt` before sampling. For suffix reuse, call `restore(ctx, cache, ids, count)` once per request. It clears the sequence. A hit directly consumes a borrowed view of the longest saved prefix strictly shorter than the prompt. A cold miss or a rejected engine payload resumes at zero. A rejected payload clears any partially restored state.
 3. Process tokens from `hit.tokens` to the chosen boundary. Call `capture` only when the engine holds exactly that prefix. Check `cc_status` after admission. Finish the suffix, request logits and sample. See [the driver](main.cpp) for a working loop.
 
-The sequence API owns the meaning of the bytes. It can represent attention or recurrent state. No extra state-sized vector is needed in the adapter: the engine serializes into core scratch, and restores from a validated RAM slot. The core copies on admission. The engine may also copy. The cache does not save sampler, RNG, external tool, or speculative execution state.
+The engine defines the sequence bytes. They can include attention or recurrent state. The prompt adapter serializes into core scratch and restores from a validated RAM slot. The core copies on admission. The engine may also copy.
+
+The prompt driver stops at the input boundary. Use [named sessions](../docs/sessions.md) to preserve the sampler and RNG during generation. Neither mode saves external tools or speculative execution state.
 
 [Current CPU results and reproduction](../benchmarks/p21-p28/REPORT.md) · [Earlier whole-record results](../benchmarks/cpu-v1/REPORT.md)

@@ -1,6 +1,6 @@
 # context-ds41
 
-Experimental Linux x86-64 driver for DeepSeek-V4.1-Flash-1214 GGUF. See [what ran on the 4090](../benchmarks/4090-ds41/REPORT.md) before using it. The complete checkpoint has not run through this driver yet.
+Experimental Linux x86-64 driver for DeepSeek-V4.1-Flash-1214 GGUF. The [RTX 4090 replay](../benchmarks/p29-p37/REPORT.md#rtx-4090) used a restricted set of weight ranges for one fixed input. The [full model comparison](../benchmarks/4090-ds41/REPORT.md) remains incomplete.
 
 ## Build and run
 
