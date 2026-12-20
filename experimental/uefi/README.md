@@ -1,15 +1,15 @@
-# P6: UEFI checkpoint storage
+# UEFI checkpoint storage
 
 Run from the repository root in the Linux amd64 `llmasm-core-checks:qemu` image:
 
 ```sh
-make -C uefi
-make -C uefi test
+make -C experimental/uefi
+make -C experimental/uefi test
 ```
 
 NASM and GNU ld with `i386pep` support build `build/cache.obj` and the QEMU test application `build/BOOTX64.EFI`. Both use native x86-64 code without libc. The test needs Python 3, mtools, QEMU with TCG, and the 4M OVMF files in `/usr/share/OVMF`.
 
-Run the test application only through this disposable VM fixture. The runner creates a private FAT boot image, copies fresh firmware variables per boot, and generates the scratch images under `uefi/build/`. It takes no disk path. The 512 MiB image is sparse. The large test uses QEMU NVMe and writes a 128 MiB synthetic snapshot and compares every byte after a cold boot. The small test checks rotation, length limits, the entire disk against a Python CRC oracle, recovery from missing or damaged commits, and refusal of an altered marker.
+Run the test application only through this disposable VM fixture. The runner creates a private FAT boot image, copies fresh firmware variables per boot, and generates the scratch images under `experimental/uefi/build/`. It takes no disk path. The 512 MiB image is sparse. The large test uses QEMU NVMe and writes a 128 MiB synthetic snapshot and compares every byte after a cold boot. The small test checks rotation, length limits, the entire disk against a Python CRC oracle, recovery from missing or damaged commits, and refusal of an altered marker.
 
 ## Storage ABI
 

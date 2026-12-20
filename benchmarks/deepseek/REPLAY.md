@@ -10,7 +10,7 @@ The [CUDA adapter](../../paged/cuda.cu) issued three outstanding uploads and thr
 
 ## DeepSeek-V4.1-Flash-1214 UD-Q2_K_XL
 
-The [restricted index](1214-replay.json) pins digests for the seven GGUF headers, dense data, padding and a subset of expert matrices and Engram rows. Its 4,281 ranges cover 23,456,194,621 bytes. The digests came from the [prior diagnostic](../deepseek/DIAGNOSTIC.md), the actual GGUF headers and a padding read. The revision is `d84dcdef7b153330554f89c54070152486b12b8f`. The index refuses reads outside this subset. It cannot verify arbitrary prompts or the complete seven shards.
+The [restricted index](1214-replay.json) pins digests for the seven GGUF headers, dense data, padding and a subset of expert matrices and Engram rows. Its 4,281 ranges cover 23,456,194,621 bytes. The digests came from the [prior diagnostic](DIAGNOSTIC.md), the actual GGUF headers and a padding read. The revision is `d84dcdef7b153330554f89c54070152486b12b8f`. The index refuses reads outside this subset. It cannot verify arbitrary prompts or the complete seven shards.
 
 We prepared 4,053 ranges, 22,426,583,101 bytes. The last two expert layers were left for inference. The live run requested 988,968,960 additional bytes over HTTPS, including 212,244,480 prefetched bytes. It revalidated 21,790,863,421 cached bytes. The next process, without an HTTP origin, revalidated 22,779,832,381 bytes. It made zero HTTP requests.
 
@@ -24,20 +24,20 @@ The driver used the pinned Maya kernels, 150 GB host budget, 4,096 positions, no
 | Offline, capture prefix | 1 | 9,745.53 ms | 0.715 |
 | Offline, restore prefix | 1 | 2,933.10 ms | 0.590 |
 
-TTFT starts when the worker handles a request, not at process creation. Each rate covers three decode intervals. Warm rates ranged from 1.673 to 1.696 tok/s. The previous diagnostic reported 22.44 tok/s under a different CPU allocation and loader. These short measurements do not isolate either factor. The [full 192-position comparison](../deepseek/REPORT.md) remains separate.
+TTFT starts when the worker handles a request, not at process creation. Each rate covers three decode intervals. Warm rates ranged from 1.673 to 1.696 tok/s. The previous diagnostic reported 22.44 tok/s under a different CPU allocation and loader. These short measurements do not isolate either factor. The [full 192-position comparison](REPORT.md) remains separate.
 
 ## Reproduce
 
 Run `make test-session-report` to check the [archived GPU receipt](../README.md#verify-the-recorded-runs) without a GPU.
 
-For the GPU check, follow the [range build](../../ds41/README.md#optional-http-ranges-p37) in a working directory with `app/`, `maya/` and an unused `ctx/` build directory. Use a fresh local filesystem with sparse files. The next commands download real model ranges. The budgets count requested HTTP data, not disk usage, Git traffic or rental charges.
+For the GPU check, follow the [range build](../../experimental/deepseek/README.md#optional-http-ranges) in a working directory with `app/`, `maya/` and an unused `ctx/` build directory. Use a fresh local filesystem with sparse files. The next commands download real model ranges. The budgets count requested HTTP data, not disk usage, Git traffic or rental charges.
 
 ```sh
 make -C app test-tiering test-cuda
-CTX_DS41_RANGES=ON bash app/ds41/build.sh maya ctx
-bash app/ds41/test.sh ctx
+CTX_DS41_RANGES=ON bash app/experimental/deepseek/build.sh maya ctx
+bash app/experimental/deepseek/test.sh ctx
 python3 -B app/benchmarks/deepseek/prime.py cache --budget 24500000000
 bash app/benchmarks/deepseek/replay.sh
 ```
 
-The script writes `results/*.out` and `results/*.log`. An offline miss on another input or an unsupported layout must stop generation. To use other inputs, publish a full digest index using the original weights as described in [the range loader instructions](../../ds41/README.md#optional-http-ranges-p37).
+The script writes `results/*.out` and `results/*.log`. An offline miss on another input or an unsupported layout must stop generation. To use other inputs, publish a full digest index using the original weights as described in [the range loader instructions](../../experimental/deepseek/README.md#optional-http-ranges).

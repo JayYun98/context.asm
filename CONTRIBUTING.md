@@ -24,7 +24,7 @@ Run commands from the repository root. Use Linux x86-64 for native targets. Star
 | `make benchmark-data` then `python3 benchmarks/cpu-v1/summarize.py` | Recheck saved token IDs and TTFT without an engine or model |
 | `make integration` | The [llm.asm adapter](llm-asm/README.md) after installation, with simulated GPU transfers |
 | `make -C llm-asm test-replay` | Replay the original and corrected Qwen4 GPU ID logs without a GPU |
-| `make -C uefi test` | [Checkpoint storage before boot](uefi/README.md) in QEMU with OVMF and mtools |
+| `make -C experimental/uefi test` | [Checkpoint storage before boot](experimental/uefi/README.md) in QEMU with OVMF and mtools |
 
 Use the disk fixture from `make integration` only for tests. For real models, [build with a private cache domain](llm-asm/README.md#optional-disk-build).
 

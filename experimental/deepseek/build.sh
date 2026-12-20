@@ -6,7 +6,7 @@ rev=e625ac9a3438a1bc647d616028f574f738eb926e
 here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
-nasm -I "$here/../src/" -Wall -Werror -f elf64 "$here/../src/context.asm" -o "$out/context.o"
+nasm -I "$here/../../src/" -Wall -Werror -f elf64 "$here/../../src/context.asm" -o "$out/context.o"
 nasm -Wall -Werror -f elf64 "$here/read.asm" -o "$out/ds41-read.o"
 src="$out/upstream-$rev"
 if [[ ! -f $src/.ds41-v2 ]]; then

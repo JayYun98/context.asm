@@ -7,7 +7,7 @@ import sys
 import time
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parents[1] / "ds41"))
+sys.path.insert(0, str(HERE.parents[1] / "experimental/deepseek"))
 from range_manifest import Manifest, EXPERT
 from range_store import Store
 

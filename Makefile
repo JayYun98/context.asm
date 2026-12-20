@@ -17,7 +17,7 @@ build:
 build/context.o: src/context.asm $(wildcard src/*.inc) | build
 	$(NASM) -I src/ -Wall -Werror -f elf64 $< -o $@
 
-build/ds41-read.o: ds41/read.asm | build
+build/ds41-read.o: experimental/deepseek/read.asm | build
 	$(NASM) -Wall -Werror -f elf64 $< -o $@
 
 build/libcontext.a: build/context.o

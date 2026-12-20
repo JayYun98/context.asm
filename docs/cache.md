@@ -125,6 +125,6 @@ Exit status 0 means success, 1 means a miss, and 2 means an error. See the [two-
 
 ## Scope
 
-The cache uses its own record and peer protocols. It has no wire compatibility with MoRI, LMCache, or Mooncake. It does not provide RDMA, a distributed index, or transparent OS paging. The [UEFI module](../uefi/README.md) operates before boot services end.
+The cache uses its own record and peer protocols. It has no wire compatibility with MoRI, LMCache, or Mooncake. It does not provide RDMA, a distributed index, or transparent OS paging. The [UEFI module](../experimental/uefi/README.md) operates before boot services end.
 
 Checkpoints do not extend the model's context limit. The [llm.asm adapter](../llm-asm/README.md) retains the engine's normal GPU allocation for active attention. See the [upstream MIT notice](../llm-asm/LICENSE.upstream) for the adapter patch.

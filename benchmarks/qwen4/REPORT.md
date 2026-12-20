@@ -3,7 +3,7 @@
 이전 [4090 실험](../qwen4-baseline/REPORT.md)의 캐시 OFF 재현 실패를 먼저 고쳤다. 이번 측정은 두 경로를 구별한다.
 
 - **네이티브 llm.asm + context.asm**: Qwen4-35B-A3B IQ4_XS GGUF + PLE, FP16 KV. 출력 동등성, 체크포인트 크기, 비동기 파일 복원을 확인했다.
-- **context-q4 vs strata-reference**: Qwen4-35B-A3B Ultra + PLE-Q8_0, 동일 GPU, 동일 토큰 입력. 전문가 배치와 활성 KV 메모리를 비교했다. 두 프로그램 모두 이 프로젝트의 [동일한 생성 루프](../../q4/runner.cpp)로 모델 파일을 직접 연다. [Strata v0.2.30](https://github.com/Niko1221/Strata/tree/v0.2.30/engine/src/q4lite)의 파일 리더·CUDA 연산·라우팅 카운터·KvElastic을 공유한다. 비교 대상은 context.asm의 [NASM 정책](../../src/experts.asm) + [C++ 풀](../../q4/pool.cpp)과 원본 ElasticExperts다. 독립 GPU 커널 간 성능 차이나 Strata 배포 CLI의 속도를 뜻하지 않는다.
+- **context-q4 vs strata-reference**: Qwen4-35B-A3B Ultra + PLE-Q8_0, 동일 GPU, 동일 토큰 입력. 전문가 배치와 활성 KV 메모리를 비교했다. 두 프로그램 모두 이 프로젝트의 [동일한 생성 루프](../../experimental/qwen4/runner.cpp)로 모델 파일을 직접 연다. [Strata v0.2.30](https://github.com/Niko1221/Strata/tree/v0.2.30/engine/src/q4lite)의 파일 리더·CUDA 연산·라우팅 카운터·KvElastic을 공유한다. 비교 대상은 context.asm의 [NASM 정책](../../src/experts.asm) + [C++ 풀](../../experimental/qwen4/pool.cpp)과 원본 ElasticExperts다. 독립 GPU 커널 간 성능 차이나 Strata 배포 CLI의 속도를 뜻하지 않는다.
 
 ## 출력 불일치 재현과 수정
 
@@ -81,7 +81,7 @@ Linux x86-64 `make test integration` 통과. 기존 ABI의 캐시 비활성화·
 
 원본 로그 재검증은 저장소 루트에서 `make benchmark-data` 후 `python3 benchmarks/qwen4/summarize.py`로 실행한다. 이 명령은 GPU나 네트워크가 필요 없다. [환경과 해시](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-p8/results/environment.txt)와 [재시작 시 해시](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-p8/results/resume.txt), [파일별 SHA-256](fetch.sh), [입력 생성 기록](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-p8/results/prompts.log) 참조. 다운로드 한 건은 중단 후 재개해 [완료](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-p8/results/main.log)했다. [나머지 파일](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-p8/results/fetch.log)과 [PLE-Q8](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-p8/results/ple8.log)도 SHA-256을 확인했다.
 
-실측을 반복할 때는 빈 작업 디렉터리를 사용한다. Linux x86-64, Python 3.12, NASM, binutils, make, git, patch, openssl, curl, CUDA 개발 도구, CMake, Ninja, C++20 및 libzstd 개발 파일이 필요하다. [llm.asm 준비](../../llm-asm/README.md)와 [빌드 조건](../../q4/README.md) 참고. 수십 GB의 실제 다운로드와 고정 RAM 할당이 발생한다.
+실측을 반복할 때는 빈 작업 디렉터리를 사용한다. Linux x86-64, Python 3.12, NASM, binutils, make, git, patch, openssl, curl, CUDA 개발 도구, CMake, Ninja, C++20 및 libzstd 개발 파일이 필요하다. [llm.asm 준비](../../llm-asm/README.md)와 [빌드 조건](../../experimental/qwen4/README.md) 참고. 수십 GB의 실제 다운로드와 고정 RAM 할당이 발생한다.
 
 ```sh
 # 저장소 루트, sibling llm.asm에 고정 커밋이 있어야 함
@@ -101,7 +101,7 @@ make -B -C llm-asm Q4_DISK=1 test all
 sh benchmarks/qwen4/prepare.sh "$work"
 cd "$work"
 sh fetch.sh
-cmake -S "$repo/q4" -B out -G Ninja -DSTRATA="$work/Strata-0.2.30" \
+cmake -S "$repo/experimental/qwen4" -B out -G Ninja -DSTRATA="$work/Strata-0.2.30" \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DQ4LITE_CUDA_ARCH=89
 cmake --build out -j 8 --target context-q4 strata-reference
 # CUDA 0과 일치하는 llm.asm의 PCI 순서 인덱스를 직접 지정

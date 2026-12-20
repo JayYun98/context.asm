@@ -28,7 +28,7 @@ The first command checks restart IDs and the restricted GPU replay. The second i
 
 ## Qwen4 on an RTX 4090
 
-The Qwen4-35B-A3B Ultra weights alone occupied **26.15 GiB** on disk. The test card had **23.99 GiB** of VRAM. Both builds used the [same generation loop](../q4/runner.cpp) and Strata v0.2.30 CUDA kernels. We switched between the [context.asm expert pool](../q4/pool.cpp) and Strata's `ElasticExperts`. Prefix reuse was off in both builds.
+The Qwen4-35B-A3B Ultra weights alone occupied **26.15 GiB** on disk. The test card had **23.99 GiB** of VRAM. Both builds used the [same generation loop](../experimental/qwen4/runner.cpp) and Strata v0.2.30 CUDA kernels. We switched between the [context.asm expert pool](../experimental/qwen4/pool.cpp) and Strata's `ElasticExperts`. Prefix reuse was off in both builds.
 
 | KV format | Input tokens | context.asm (tok/s) | Strata (tok/s) | Decode rate change |
 |---|---:|---:|---:|---:|
@@ -43,12 +43,12 @@ Each row shows the median of five runs after warmup. Each request generated 100 
 
 Each pair ran sequentially on the same RTX 4090. The instance restarted between KV formats and received a different card. See the [full report](qwen4/REPORT.md) for run order, ranges, prefill times, and reproduction steps.
 
-The [first llm.asm experiment](qwen4-baseline/REPORT.md) found an output mismatch. The [corrected run](qwen4/REPORT.md) covers that fix and file prefetch separately. Both reports are in Korean. [Build the Qwen4 runner](../q4/README.md) or [use the llm.asm overlay](../llm-asm/README.md).
+The [first llm.asm experiment](qwen4-baseline/REPORT.md) found an output mismatch. The [corrected run](qwen4/REPORT.md) covers that fix and file prefetch separately. Both reports are in Korean. [Build the Qwen4 runner](../experimental/qwen4/README.md) or [use the llm.asm overlay](../llm-asm/README.md).
 
 ## DeepSeek on an RTX 4090
 
-The [DeepSeek 4.1 driver](../ds41/README.md) can fetch verified GGUF ranges on demand. On an RTX 4090, we staged 22.43 GB of DeepSeek-V4.1-Flash-1214 UD-Q2_K_XL and fetched another 0.99 GB during inference. Eight offline requests and two prefix checkpoint runs reproduced the online result, `[20, 201, 20, 13]`. The seven warm offline requests had a median of **1.68 tok/s** over just three intervals each. The host exposed two usable CPUs. [Read the limited replay and CUDA results](deepseek/REPLAY.md).
+The [DeepSeek 4.1 driver](../experimental/deepseek/README.md) can fetch verified GGUF ranges on demand. On an RTX 4090, we staged 22.43 GB of DeepSeek-V4.1-Flash-1214 UD-Q2_K_XL and fetched another 0.99 GB during inference. Eight offline requests and two prefix checkpoint runs reproduced the online result, `[20, 201, 20, 13]`. The seven warm offline requests had a median of **1.68 tok/s** over just three intervals each. The host exposed two usable CPUs. [Read the limited replay and CUDA results](deepseek/REPLAY.md).
 
 An [earlier diagnostic](deepseek/DIAGNOSTIC.md) compared context.asm, Project Maya and llama.cpp on another host. The [full 192-ID comparison](deepseek/REPORT.md) still needs the complete verified model.
 
-The restricted index covers one fixed input. These runs establish a prompt checkpoint replay. They do not test mid-generation sampler recovery on the GPU. [Read the range loader contract](../ds41/README.md#optional-http-ranges-p37).
+The restricted index covers one fixed input. These runs establish a prompt checkpoint replay. They do not test mid-generation sampler recovery on the GPU. [Read the range loader contract](../experimental/deepseek/README.md#optional-http-ranges).

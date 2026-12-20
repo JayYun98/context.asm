@@ -37,7 +37,7 @@
 ```bash
 b=app/benchmarks/deepseek
 bash "$b/prepare.sh"
-bash app/ds41/test.sh ctx
+bash app/experimental/deepseek/test.sh ctx
 bash "$b/fetch.sh" weights
 bash "$b/run.sh" results
 python3 "$b/compare.py" results

@@ -1,7 +1,7 @@
 # Q4 expert and KV memory on one card
 
 `context-q4` opens a Qwen4 Ultra pack and a matching PLE GGUF. This is a
-separate executable from the [llm.asm checkpoint adapter](../llm-asm/README.md).
+separate executable from the [llm.asm checkpoint adapter](../../llm-asm/README.md).
 The pack reader, GPU model, CUDA forward pass, route counters and KvElastic
 come from [Strata v0.2.30](https://github.com/Niko1221/Strata/tree/v0.2.30/engine/src/q4lite)
 ([MIT](LICENSE.upstream)). The expert pool, placement policy and handle
@@ -15,7 +15,7 @@ on SM89. Point STRATA at the unpacked version above. From the repository root:
 
 ```sh
 make benchmark-data
-cmake -S q4 -B build/q4 -G Ninja -DSTRATA=/path/to/Strata-0.2.30 \
+cmake -S experimental/qwen4 -B build/q4 -G Ninja -DSTRATA=/path/to/Strata-0.2.30 \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DQ4LITE_CUDA_ARCH=89
 cmake --build build/q4 -j 8 --target context-q4 strata-reference
 build/q4/context-q4 --model /path/to/ultra.strata --ple-gguf /path/to/ple8.gguf \
@@ -44,7 +44,7 @@ builds the same [runner](runner.cpp) with upstream ElasticExperts instead.
   pinned copy. A complete resident slab reads from VRAM; all other slabs
   read from the host. Host-only bytes in the placement report are a subset
   of pinned bytes. Expert inference never pages weights from SSD.
-- [NASM](../src/experts.asm) counts routed picks by placement, halves prior
+- [NASM](../../src/experts.asm) counts routed picks by placement, halves prior
   heat each epoch and adds the new counts. At a forward boundary (32 calls
   or 256 prior tokens), the pool can swap at most 64 same-size pairs.
   A challenger must exceed the resident score plus one quarter and one.
@@ -55,5 +55,5 @@ builds the same [runner](runner.cpp) with upstream ElasticExperts instead.
   publishes their pointers. Surplus chunks above initial capacity are freed.
   `lent` and `returned` count VMM chunks, not tokens or bytes.
 
-The [measurements](../benchmarks/qwen4/REPORT.md) include the parity
+The [measurements](../../benchmarks/qwen4/REPORT.md) include the parity
 gates, sampled VRAM and a separate forced loan test.

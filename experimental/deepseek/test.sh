@@ -2,7 +2,7 @@
 # Test the pinned expert store with both ordinary buffered files and O_DIRECT.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-out=${1:?pass the build directory used by ds41/build.sh}
+out=${1:?pass the build directory used by experimental/deepseek/build.sh}
 src="$out/upstream-e625ac9a3438a1bc647d616028f574f738eb926e"
 nasm -Wall -Werror -f elf64 "$here/read.asm" -o "$out/ds41-read.o"
 python3 "$here/overlay.py" "$src"

@@ -51,10 +51,10 @@ Use the [adapter checks](certification.md) to exercise a new integration. The [r
 
 ## Compatibility
 
-- **Platform.** The native libraries target Linux x86-64. A [packaged worker in Docker](../llama-cpp/README.md#reuse-a-build-with-docker) runs on a Mac. The [Metal transfer test](../tests/metal/README.md) and [UEFI module](../uefi/README.md) have separate scopes.
+- **Platform.** The native libraries target Linux x86-64. A [packaged worker in Docker](../llama-cpp/README.md#reuse-a-build-with-docker) runs on a Mac. The [Metal transfer test](../tests/metal/README.md) and [UEFI module](../experimental/uefi/README.md) have separate scopes.
 - **State.** The library treats the payload as opaque bytes. A transformer may need attention keys and values. A hybrid model may need recurrent state and convolution history too. The [llama.cpp worker](../llama-cpp/session.cpp) also saves sampling state. Other adapters must define their own boundary.
 - **Recovery.** A controlled pause saves the last emitted ID. After a hard kill, recover the last published checkpoint. A streaming client must discard any later output before it appends new tokens. [Storage limits and trust model](sessions.md#storage-and-recovery)
-- **Memory.** The engine owns its live tensors. Saving a checkpoint gives you a point you can restore later. It does not extend a model's context window. The [tier policy](tiering.md) manages committed pages. The [Qwen4](../q4/README.md) and [DeepSeek](../ds41/README.md) runners place model weights separately.
+- **Memory.** The engine owns its live tensors. Saving a checkpoint gives you a point you can restore later. It does not extend a model's context window. The [tier policy](tiering.md) manages committed pages. The [Qwen4](../experimental/qwen4/README.md) and [DeepSeek](../experimental/deepseek/README.md) runners place model weights separately.
 
 ## Where context.asm fits
 
@@ -73,6 +73,6 @@ These projects use different interfaces. The [peer protocol](cache.md#peer-trans
 
 There is currently no project-wide license for context.asm.
 
-The repository includes separate upstream notices for [llm.asm](../llm-asm/LICENSE.upstream) and [Strata](../q4/LICENSE.upstream). The [llama.cpp package](../llama-cpp/Makefile) copies the engine license into the runtime. The [DeepSeek build](../ds41/README.md#build-and-run) retains the Project Maya license. The repository does not include model weights.
+The repository includes separate upstream notices for [llm.asm](../llm-asm/LICENSE.upstream) and [Strata](../experimental/qwen4/LICENSE.upstream). The [llama.cpp package](../llama-cpp/Makefile) copies the engine license into the runtime. The [DeepSeek build](../experimental/deepseek/README.md#build-and-run) retains the Project Maya license. The repository does not include model weights.
 
 [Project overview](../README.md) · [Tests and contributions](../CONTRIBUTING.md)
