@@ -22,9 +22,25 @@ std::string line() {
     return s;
 }
 
-std::string identity(const char *path, const json &recipe) {
+struct observation {
+    ggml_backend_dev_t device;
+    bool complete = false;
+
+    static bool eval(ggml_tensor *t, bool ask, void *data) {
+        auto &obs = *static_cast<observation *>(data);
+        if (ask) {
+            return !obs.complete && t->op == GGML_OP_MUL_MAT && t->buffer &&
+                ggml_backend_buft_get_device(ggml_backend_buffer_get_type(t->buffer)) == obs.device;
+        }
+        obs.complete = true;
+        return true;
+    }
+};
+
+std::string identity(const char *path, const json &recipe, const std::string &device) {
     std::string hex;
-    for (uint8_t byte : domain(path, "named-decode/1", recipe.dump())) {
+    const std::string scope = device.empty() ? "named-decode/1" : "named-decode-gpu/1/" + device;
+    for (uint8_t byte : domain(path, scope.c_str(), recipe.dump())) {
         static constexpr char digits[] = "0123456789abcdef";
         hex += digits[byte >> 4];
         hex += digits[byte & 15];
@@ -130,7 +146,7 @@ void save(llama_context *ctx, const sampler &sample, const json &recipe, const s
 } // namespace
 
 
-void decode_session(const char *path) {
+void decode_session(const char *path, ggml_backend_dev_t gpu) {
     const auto started = llama_time_us();
     const json req = json::parse(line());
     const json &recipe = req.at("recipe");
@@ -138,12 +154,16 @@ void decode_session(const char *path) {
     if (limit < 64 || limit > 131072 || steps <= 0 || steps > limit)
         throw runtime_error("invalid context or number of steps");
     const bool restoring = req.contains("meta");
-    const auto profile = identity(path, recipe);
+    std::string device;
+    if (gpu) device = std::string(ggml_backend_dev_name(gpu)) + "/" + ggml_backend_dev_description(gpu);
+    const auto profile = identity(path, recipe, device);
     if (restoring && (req.at("meta").at("profile") != profile || req.at("meta").at("recipe") != recipe))
         throw runtime_error("incompatible model, build or sampling profile");
 
     auto mp = llama_model_default_params();
-    mp.n_gpu_layers = 0;
+    ggml_backend_dev_t devices[] = {gpu, nullptr};
+    if (gpu) mp.devices = devices;
+    mp.n_gpu_layers = gpu ? INT32_MAX : 0;
     llama_model_ptr model(llama_model_load_from_file(path, mp));
     if (!model) throw runtime_error("cannot load session model");
     char shards[16];
@@ -155,7 +175,12 @@ void decode_session(const char *path) {
     cp.n_batch = cp.n_ubatch = std::min(512, limit);
     cp.n_threads = cp.n_threads_batch = 1;
     cp.n_outputs_max = 1;
-    cp.offload_kqv = cp.op_offload = false;
+    observation obs{gpu};
+    cp.offload_kqv = cp.op_offload = gpu != nullptr;
+    if (gpu) {
+        cp.cb_eval = observation::eval;
+        cp.cb_eval_user_data = &obs;
+    }
     llama_context_ptr ctx(llama_init_from_model(model.get(), cp));
     if (!context_asm::supported(ctx.get())) throw runtime_error("expected a single causal decoder");
     llama_batch_ext_ptr batch(llama_batch_ext_init(ctx.get()));
@@ -180,6 +205,7 @@ void decode_session(const char *path) {
 
     const size_t old = generated.size();
     const auto begin = llama_time_us();
+    obs.complete = false;
     int64_t restore_us = 0;
     if (restoring) {
         const auto size = req.at("state_bytes").get<size_t>();
@@ -209,6 +235,11 @@ void decode_session(const char *path) {
         generated.push_back(token);
         const auto now = llama_time_us();
         json event{{"id", token}, {"elapsed_us", now - begin}};
+        if (gpu) {
+            if (!obs.complete) throw runtime_error("no completed GPU matrix product in decode");
+            event["gpu"] = device;
+            obs.complete = false;
+        }
         const auto piece = text(vocab, {llama_token(token)});
         event["piece"] = std::vector<uint8_t>(piece.begin(), piece.end());
         if (!i) {

@@ -171,3 +171,29 @@ The engine defines the sequence bytes. They can include attention or recurrent s
 The prompt driver stops at the input boundary. Use [named sessions](../docs/sessions.md) to preserve the sampler and RNG during generation. Neither mode saves external tools or speculative execution state.
 
 [Current CPU results and reproduction](../benchmarks/prompts/REPORT.md) · [Earlier whole-record results](../benchmarks/cpu-v1/REPORT.md)
+
+## Verify GPU resume
+
+The optional `ctx-llama-gpu` worker runs a single decoder on a GPU and samples on the host. Use the pinned source and Stories15M model above. On Linux x86-64 with a CUDA toolchain and supported device:
+
+```sh
+make paged
+cmake -S build/llama -B build/llama-gpu -G Ninja -DGGML_CUDA=ON \
+  -DBUILD_SHARED_LIBS=ON -DGGML_NATIVE=OFF -DCMAKE_BUILD_TYPE=Release
+cmake --build build/llama-gpu --target llama -j 4
+make -C llama-cpp gpu-worker LLAMA_BUILD=../build/llama-gpu
+make test-gpu-resume MODEL=build/stories.gguf
+```
+
+On Apple Silicon, use a compatible Metal build. Keep the pinned source for vendor headers. For example with Homebrew libraries and a running Linux amd64 container named `ctx-native` containing this checkout at `/work/repo` with `make paged` completed:
+
+```sh
+make -C llama-cpp gpu-worker GPU_PREFIX=/opt/homebrew/opt/llama.cpp \
+  GPU_GGML=/opt/homebrew/opt/ggml GPU_LIB=/opt/homebrew/opt/llama.cpp/lib \
+  GPU_GGML_LIB=/opt/homebrew/opt/ggml/lib GPU_EXT=dylib
+make test-gpu-resume MODEL=build/stories.gguf GPU_CONTAINER=ctx-native
+```
+
+Only the checkpoint round trip runs inside the container. The [test](../tests/gpu_resume.py) launches separate generation processes for an uninterrupted control, a pause, a resume and a deliberately wrong RNG state. Each step must complete a matrix product on the selected GPU. The worker rejects a missing backend. Its execution profile separates GPU state from CPU sessions.
+
+On an Apple M5 Pro with Metal and Stories15M Q8_0, **53 + 75 matched all 128 IDs**. A second run (`--steps 97 --cut 32` on the Python script) matched **97/97**. Both ended with the same host MT19937 state as their controls. Replacing only the saved RNG state changed the continuation in both runs. These checks use seed 321, temperature 0.95, top-k 40 and repetition penalty 1.08. They do not test CUDA, device-side sampling, or portability between GPUs. The observation callback synchronizes work; use this test for correctness, not throughput.

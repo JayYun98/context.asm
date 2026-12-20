@@ -22,11 +22,11 @@ engine:
 	cmake --build "$(LLAMA_BUILD)" --target llama -j $(JOBS)
 	$(MAKE) -C .. paged build/ctx-peer
 
-$(OUT): Makefile main.cpp session.cpp session.hpp checkpoint.cpp checkpoint.hpp driver.cpp driver.hpp ../context.h ../paged.h ../build/libcontext-paged.a $(LIBS) $(LLAMA_SRC)/vendor/hash/sha256/sha256.c
+$(OUT): Makefile main.cpp engine.cpp boundary.cpp session.cpp session.hpp checkpoint.cpp checkpoint.hpp driver.cpp driver.hpp ../context.h ../paged.h ../build/libcontext-paged.a $(LIBS) $(LLAMA_SRC)/vendor/hash/sha256/sha256.c
 	$(CC) -O2 -I$(LLAMA_SRC)/vendor/hash -c $(LLAMA_SRC)/vendor/hash/sha256/sha256.c -o ../build/sha256.o
 	$(CXX) -std=c++17 -Wall -Wextra -O2 $(INCLUDES) \
 		-DENGINE_HASH='"$(shell sha256sum $(LIBS) | cut -c1-64 | sha256sum | cut -c1-64)"' \
-		main.cpp checkpoint.cpp driver.cpp session.cpp ../build/sha256.o $(LINK) -o $@
+		main.cpp engine.cpp boundary.cpp checkpoint.cpp driver.cpp session.cpp ../build/sha256.o $(LINK) -o $@
 
 # Package a previously built driver with the exact libraries in ENGINE_HASH.
 # Never overwrite a runtime that another process may still be using.
@@ -42,7 +42,7 @@ runtime: $(OUT) $(LLAMA_SRC)/LICENSE run-container $(addsuffix .1,$(LIBS))
 
 test: all
 	test -f "$(MODEL)"
-	$(CXX) -std=c++17 -Wall -Wextra -O2 $(INCLUDES) test_boundary.cpp checkpoint.cpp $(LINK) -o ../build/test-boundary
+	$(CXX) -std=c++17 -Wall -Wextra -O2 $(INCLUDES) test_boundary.cpp boundary.cpp checkpoint.cpp $(LINK) -o ../build/test-boundary
 	../build/test-boundary "$(MODEL)"
 	python3 -B test_restart.py "$(OUT)" "$(MODEL)"
 	python3 -B test_paged_driver.py "$(OUT)" "$(MODEL)"
@@ -50,3 +50,5 @@ test: all
 test-hybrid: all
 	test -f "$(MODEL)"
 	python3 -B test_hybrid.py "$(OUT)" "$(MODEL)"
+
+include gpu.mk
