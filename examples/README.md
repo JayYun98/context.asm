@@ -20,7 +20,7 @@ Expect a snapshot named `before` at 53 and a writable session named `story` at 1
 
 ## Compare the token IDs
 
-Use the output files from the previous step or the [README example](../README.md#try-it-with-llamacpp). The control uses the same prompt, seed and sampling settings. It never saves a checkpoint.
+Use the output files from the previous step or the [session walkthrough](../docs/inside/sessions.md#try-it-with-llamacpp). The control uses the same prompt, seed and sampling settings. It never saves a checkpoint.
 
 ```sh
 tools/ctx run build/stories.gguf --session control --prompt 'Once upon a time,' \

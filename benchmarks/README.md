@@ -22,7 +22,7 @@ make -s test-report
 python3 benchmarks/4090-p8/summarize.py
 ```
 
-The first command checks restart IDs and the restricted GPU replay. The second includes the first, checks the prompt tables against the README and verifies the stored pressure trace. The third recalculates the Qwen4 comparison below. To collect new data, follow the [CPU restart protocol](p29-p37/REPORT.md#reproduce) or the [prompt protocol](p21-p28/REPORT.md#reproduce-the-comparison).
+The first command checks restart IDs and the restricted GPU replay. The second includes the first, checks the [engine article](../docs/inside/engines.md#what-the-timing-table-measures) against the prompt tables and verifies the stored pressure trace. The third recalculates the Qwen4 comparison below. To collect new data, follow the [CPU restart protocol](p29-p37/REPORT.md#reproduce) or the [prompt protocol](p21-p28/REPORT.md#reproduce-the-comparison).
 
 ## Qwen4 on an RTX 4090
 

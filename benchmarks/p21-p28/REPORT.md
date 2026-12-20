@@ -254,7 +254,7 @@ From the repository root, recheck the saved reports with Python 3.9 or newer. No
 make test-report
 ```
 
-`make test-report` runs the six offline checks and `report.py --check-docs --full-grid --request-seconds 32400`. It also requires the historical comparisons and Metal receipts. It checks the driver hash in [runtime.sha256](runtime.sha256) and regenerates the README summary and all detailed timing tables. For your own measurements omit `--check-docs` and pass the new results directory.
+`make test-report` runs the six offline checks and `report.py --check-docs --full-grid --request-seconds 32400`. It also requires the historical comparisons and Metal receipts. It checks the driver hash in [runtime.sha256](runtime.sha256) and compares the [engine article](../../docs/inside/engines.md#what-the-timing-table-measures) and detailed timing tables with the saved traces. For your own measurements omit `--check-docs` and pass the new results directory.
 
 For a live run, use Linux x86-64. [Build the pinned llama.cpp adapter and fetch Stories15M](../../llama-cpp/README.md). Fetch two more GGUFs and check their digests. Keep the libraries and models immutable throughout the run.
 

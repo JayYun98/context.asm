@@ -25,6 +25,10 @@ def load(path):
     return json.loads(gzip.decompress(blob) if path.endswith(".gz") else blob)
 
 
+def engine_article():
+    return (DIR.parents[1] / "docs" / "inside" / "engines.md").read_text()
+
+
 def gather(prefix=""):
     rows = {}
     certs = {}
@@ -138,9 +142,8 @@ def check_tables(certs, groups):
     with redirect_stdout(output):
         compare(certs, groups)
     tables = output.getvalue().strip()
-    readme = (DIR.parents[1] / "README.md").read_text()
     details = (DIR / "REPORT.md").read_text()
-    require(tables.split("\n\n", 1)[0] in readme, "README timing summary differs from raw data")
+    require(tables.split("\n\n", 1)[0] in engine_article(), "engine article timing summary differs from raw data")
     require(tables in details, "REPORT timings or ranges differ from raw data")
     manifest = dict(line.split(maxsplit=1)[::-1] for line in
                     (DIR / "runtime.sha256").read_text().splitlines())
@@ -224,10 +227,9 @@ def main(args):
     if args.check_docs and not args.pressure:
         table = summary[summary.index("| Profile |"):].strip()
         require(table in (DIR / "REPORT.md").read_text(), "pressure percentiles differ from raw data")
-        readme = (DIR.parents[1] / "README.md").read_text()
         total = sum(len(s["samples"]) * certs[b["name"]]["steps"]
                     for b in pressure["blocks"] for s in b["sessions"])
-        require(f"{total:,} generated IDs" in readme, "README pressure count differs from raw data")
+        require(f"{total:,} generated IDs" in engine_article(), "engine article pressure count differs from raw data")
     if args.check_docs or (DIR / "resumed.json.gz").is_file():
         check_resume(pressure)
 

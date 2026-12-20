@@ -2,6 +2,19 @@
 
 A checkpoint captures one point in an inference run. The engine decides what it needs to continue. The store matches token IDs, moves bytes between tiers and checks the record before returning it. A valid record still needs a compatible engine to read it.
 
+## How it works
+
+Follow one checkpoint from a token match to a process restart, or jump straight to the question you have. Each article walks through a concrete example and links to the implementation.
+
+1. **Checkpoint engine** — [Why four matching tokens can be a hit and three a miss](inside/checkpoints.md)
+2. **Hierarchical memory** — [How a single checkpoint can live in VRAM, RAM and a file](inside/tiers.md)
+3. **Paged storage** — [Why changing two bytes can write two pages](inside/pages.md)
+4. **Async I/O and transport** — [What happens while the next prompt loads](inside/transport.md)
+5. **Session management** — [Why the last token has to wait](inside/sessions.md)
+6. **Engine integrations** — [Two engines, two ways to resume a prompt](inside/engines.md)
+7. **Observability and developer tools** — [How to tell whether a cache hit saved work](inside/observability.md)
+8. **Experimental modules** — [When the weights are larger than VRAM](inside/experiments.md)
+
 ## Choose a starting point
 
 | Goal | Start here | What to check |
