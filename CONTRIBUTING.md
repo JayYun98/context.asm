@@ -6,7 +6,7 @@ Start with a failing input or a reproducible workload. For a restore bug, includ
 
 ## Choose a check
 
-Run commands from the repository root. Use Linux x86-64 for native targets. Start with `make test-session-report` for changes to the [restart results](benchmarks/p29-p37/REPORT.md). It reads [archived traces](benchmarks/README.md#verify-the-recorded-runs) from local Git history using Make and Python 3.9+.
+Run commands from the repository root. Use Linux x86-64 for native targets. Start with `make test-session-report` for changes to the [restart results](benchmarks/sessions/REPORT.md). It reads [archived traces](benchmarks/README.md#verify-the-recorded-runs) from local Git history using Make and Python 3.9+.
 
 | Command | What it checks |
 |---|---|

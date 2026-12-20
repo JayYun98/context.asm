@@ -38,7 +38,7 @@ with Cache.inspect("build/branch-test") as db:
     assert db.match([11, 22, 33, 44], exact=True) is None
 ```
 
-The [real model fork test](../benchmarks/p21-p28/REPORT.md#can-a-child-survive-eviction-of-its-parent) compares page changes, evicts the parent in a one-slot store, then verifies the child in a fresh llama.cpp process.
+The [real model fork test](../benchmarks/prompts/REPORT.md#can-a-child-survive-eviction-of-its-parent) compares page changes, evicts the parent in a one-slot store, then verifies the child in a fresh llama.cpp process.
 
 Run with `PYTHONPATH=bindings/python python3` after `make paged`. Python returns owned bytes. Set `CONTEXT_ASM_LIB` to an explicit shared library path to override the local build.
 

@@ -7,20 +7,25 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 REVISION = "ce926a2179e599ab393396ca5730c9d0c860ae46"
-INPUTS = (
-    "2026-12-15-4090/*.jsonl", "2026-12-15-4090/*.gpu",
-    "2026-12-15-4090/ultra-*.log", "2026-12-15-4090/code-*.log",
-    "4090-p8/results/bench-*.log", "4090-p8/results/gate-*.log", "4090-p8/results/pressure.log",
-    "4090-p8/results/bench-*.gpu", "4090-p8/results/*.ok", "4090-p8/results/environment.txt",
-    "4090-p8/results/*-final.jsonl", "4090-p8/results/overlap.json", "4090-p8/results/*.csv",
-    "cpu-v1/*.json", "p21-p28/*.json", "p21-p28/*.gz", "p21-p28/runtime.sha256",
-    "p29-p37/results/*.json*",
-)
+INPUTS = {
+    "cpu-v1": ("cpu-v1", ["*.json"]),
+    "prompts": ("p21-p28", ["*.json", "*.gz", "runtime.sha256"]),
+    "sessions": ("p29-p37/results", ["*.json*"]),
+    "deepseek": ("4090-ds41/diagnostic-2026-12-20", ["offline.jsonl"]),
+    "qwen4-baseline": ("2026-12-15-4090", [
+        "native.jsonl", "long.jsonl", "trace.jsonl", "warm.jsonl", "*.gpu", "ultra-*.log", "code-*.log",
+    ]),
+    "qwen4": ("4090-p8/results", [
+        "bench-*.log", "gate-*.log", "pressure.log", "bench-*.gpu", "*.ok",
+        "environment.txt", "*-final.jsonl", "overlap.json", "*.csv",
+    ]),
+}
 
 
 def ready(target):
     stamp = target / ".revision"
-    return stamp.is_file() and stamp.read_text().strip() == REVISION
+    return (stamp.is_file() and stamp.read_text().strip() == REVISION
+            and all((target / suite).is_dir() for suite in INPUTS))
 
 
 def main():
@@ -29,16 +34,21 @@ def main():
         if ready(target):
             return
         raise SystemExit(f"Move {target} aside before preparing the recorded inputs.")
+    paths = [f"{folder}/{name}" for folder, names in INPUTS.values() for name in names]
     try:
         data = subprocess.check_output(
-            ["git", "archive", "--format=zip", f"{REVISION}:benchmarks", *INPUTS], cwd=ROOT)
+            ["git", "archive", "--format=zip", f"{REVISION}:benchmarks", *paths], cwd=ROOT)
     except (FileNotFoundError, subprocess.CalledProcessError):
         raise SystemExit(f"Use a Git checkout with history. For a shallow clone run: git fetch origin {REVISION}")
     target.parent.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         stage = Path(tmp) / "recorded"
+        stage.mkdir()
         with ZipFile(BytesIO(data)) as archive:
-            archive.extractall(stage)
+            archive.extractall(tmp)
+        for suite, (folder, _) in INPUTS.items():
+            (Path(tmp) / folder).rename(stage / suite)
+        (stage / "sessions/4090.json").rename(stage / "deepseek/4090.json")
         (stage / ".revision").write_text(REVISION + "\n")
         try:
             stage.rename(target)

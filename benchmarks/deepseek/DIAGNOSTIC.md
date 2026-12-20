@@ -2,7 +2,7 @@
 
 2026-12-20 KST · context.asm `a4ec46e` · Project Maya `e625ac9` · llama.cpp `4fd7910` · Strata `d2f0964`
 
-**한 입력에서 context.asm, Project Maya, llama.cpp가 같은 4개 ID를 생성했다.** context.asm은 프리픽스를 저장해 RAM에서 읽거나, GPU를 왕복한 레코드를 새 프로세스에서 읽은 뒤에도 같은 결과를 냈다. [정식 비교](../PLAN.md)에 필요한 전체 파일 검증과 서로 다른 두 프롬프트의 192개 출력 위치 비교는 남아 있다.
+**한 입력에서 context.asm, Project Maya, llama.cpp가 같은 4개 ID를 생성했다.** context.asm은 프리픽스를 저장해 RAM에서 읽거나, GPU를 왕복한 레코드를 새 프로세스에서 읽은 뒤에도 같은 결과를 냈다. [정식 비교](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-ds41/PLAN.md)에 필요한 전체 파일 검증과 서로 다른 두 프롬프트의 192개 출력 위치 비교는 남아 있다.
 
 ## 같은 입력으로 반복한 결과
 
@@ -25,24 +25,25 @@
 
 ## 원본 범위와 제약
 
-[고정한 7개 파일](../SHA256SUMS)의 합은 334,793,555,357바이트다. Unsloth 리비전 `d84dcdef7b153330554f89c54070152486b12b8f`에서 헤더와 밀집 텐서를 가져오고, 요청한 전문가 행렬과 Q5_K Engram 행을 원본의 정확한 바이트 위치에 기록했다. 수신 시 HTTP 206, 범위와 길이를 확인했다. 파일을 다시 읽어 범위별 SHA-256을 대조했다. **첫 파일만 전체 해시를 검증했다.** 나머지 파일의 일부 범위에 대한 읽기 검사는 전체 해시를 대신하지 않는다.
+[고정한 7개 파일](SHA256SUMS)의 합은 334,793,555,357바이트다. Unsloth 리비전 `d84dcdef7b153330554f89c54070152486b12b8f`에서 헤더와 밀집 텐서를 가져오고, 요청한 전문가 행렬과 Q5_K Engram 행을 원본의 정확한 바이트 위치에 기록했다. 수신 시 HTTP 206, 범위와 길이를 확인했다. 파일을 다시 읽어 범위별 SHA-256을 대조했다. **첫 파일만 전체 해시를 검증했다.** 나머지 파일의 일부 범위에 대한 읽기 검사는 전체 해시를 대신하지 않는다.
 
 최종 합집합은 헤더 외에 4,273개 범위, 23,450,337,260바이트다. 40개 층의 서로 다른 (층, 전문가) 1,192쌍에 대해 gate/up/down 행렬이 모두 있었고, 토큰 ID로 다시 계산한 Engram 행 384개가 모두 있었다. 첫 llama.cpp 실행은 없는 범위를 요청해 종료 코드 86으로 멈췄다. 전문가 39쌍의 원본 행렬을 더 받은 뒤 가중치 다운로드를 다시 차단하고 측정했다.
 
 [검사 로그 발췌](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-ds41/diagnostic-2026-12-20/checks.log)에 실행 파일 해시, CUDA 왕복, 읽기 횟수와 로더 오류가 있다. 원본 context.asm 빌드는 컴파일과 단위 검사에 썼고 생성에는 누락 범위 접근을 막는 별도 진단 빌드를 사용했다. 첫 기동에서 매핑 보호를 켠 상태로 보정 중 종료가 발생해 실행 경로 자동 선택과 사전 적재를 껐다. context.asm과 Maya는 전문가 저장소를 약 149.7 GB로 설정했다. llama.cpp는 CPU mmap과 지연 읽기를 사용했으며 매 요청마다 전문가 행렬과 Engram 접근 횟수를 검사했다.
 
-Strata 원본과 [Q5_K 이식판](../strata_q5.py)은 둘 다 0층의 `IQ2_XS / IQ2_XS / MXFP4` 조합을 거부해 생성하지 못했다. 독립적으로 실행한 원본 Engram 자료형 검사는 Q5_K도 거부했다. [Strata 진단 절차](../STRATA.md)를 참고한다.
+Strata 원본과 [Q5_K 이식판](strata_q5.py)은 둘 다 0층의 `IQ2_XS / IQ2_XS / MXFP4` 조합을 거부해 생성하지 못했다. 독립적으로 실행한 원본 Engram 자료형 검사는 Q5_K도 거부했다. [Strata 진단 절차](STRATA.md)를 참고한다.
 
 장비는 RTX 4090 한 장(24,564 MiB), 드라이버 595.71.05, CUDA 12.8.93, EPYC 7542였다. 컨테이너의 메모리 한도는 367,015,231,488바이트, CPU 할당량은 약 30.72코어, 파일시스템은 500 GiB였다. NVMe 장치가 보였지만 컨테이너의 물리 디스크 대역폭은 측정하지 않았다.
 
 ## 기록 검산
 
-[오프라인 요청 43건](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-ds41/diagnostic-2026-12-20/offline.jsonl)에는 사전 확인, 복원과 장애 시험, 본 측정, 입력 연장이 포함된다. `done[8]`은 재사용한 입력 수다. 서로 다른 출력이 두 종류이므로 170개 위치를 독립 표본으로 해석하지 않는다. 아래 명령은 이 폴더에서 세 엔진의 측정값을 다시 계산한다.
+[오프라인 요청 43건](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-ds41/diagnostic-2026-12-20/offline.jsonl)에는 사전 확인, 복원과 장애 시험, 본 측정, 입력 연장이 포함된다. `done[8]`은 재사용한 입력 수다. 서로 다른 출력이 두 종류이므로 170개 위치를 독립 표본으로 해석하지 않는다. 아래 명령은 저장소 루트에서 세 엔진의 측정값을 다시 계산한다.
 
 ```sh
+make benchmark-data
 python3 - <<'PY'
 import json, statistics
-with open("offline.jsonl") as f:
+with open("build/recorded/deepseek/offline.jsonl") as f:
     rows = [json.loads(line) for line in f]
 for name in ("replaywarm", "mayawarm", "llamawarm"):
     trials = [r for r in rows if r["name"] == name]

@@ -32,7 +32,7 @@ If both processes know the same payload format, the [socket protocol](../cache.m
 
 A session move needs an additional guarantee: the destination must be able to reopen its copy before the source forgets its own. The [handoff implementation](../../bindings/python/context_asm/migration.py) pauses at a token boundary and sends a list of page hashes. The receiver requests each missing page once, using the specified base if available. It checks the reassembled record, publishes it and reads it back before acknowledging the name and digest.
 
-With `--move`, the source waits for the acknowledgment and a successful receiver exit. A dropped connection can leave two copies. Retry before resuming either one. In the [local test](../../benchmarks/p29-p37/REPORT.md#interrupts-and-server-restart), repeating an identical transfer sent no page bodies. The [SSH option](../sessions.md#move-a-session) uses the same protocol; that test ran on one host.
+With `--move`, the source waits for the acknowledgment and a successful receiver exit. A dropped connection can leave two copies. Retry before resuming either one. In the [local test](../../benchmarks/sessions/REPORT.md#interrupts-and-server-restart), repeating an identical transfer sent no page bodies. The [SSH option](../sessions.md#move-a-session) uses the same protocol; that test ran on one host.
 
 ---
 

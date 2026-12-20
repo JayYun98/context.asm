@@ -19,7 +19,7 @@ from ctx_top import load as read_snapshot
 from ctx_workload import EXT_B, PROMPTS
 
 SCHEMA = "context.asm/pressure/1"
-RECEIPTS = Path(__file__).resolve().parents[2] / "build/recorded/p21-p28/receipts"
+RECEIPTS = Path(__file__).resolve().parents[2] / "build/recorded/prompts/receipts"
 # The extra prompt needs a third checkpoint even when A and X share a chunk.
 TEXT = dict(PROMPTS, D=EXT_B)
 PROFILES = ("stories", "mamba", "qwen35", "qwen35-chunk")

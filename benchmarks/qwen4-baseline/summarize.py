@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 from statistics import median
 
-root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[2] / "build/recorded/2026-12-15-4090"
+root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[2] / "build/recorded/qwen4-baseline"
 
 def read(name):
     return (root / name).read_text().splitlines()

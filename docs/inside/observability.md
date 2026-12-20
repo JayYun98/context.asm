@@ -6,7 +6,7 @@ Try the recorded four-request run from a [Git checkout with history](../../bench
 
 ```sh
 make benchmark-data
-tools/ctx top build/recorded/p21-p28/demo.stats.json --once
+tools/ctx top build/recorded/prompts/demo.stats.json --once
 ```
 
 The snapshot age changes. The numbers below come from the [recorded JSON](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/p21-p28/demo.stats.json).
@@ -36,7 +36,7 @@ A worker can silently reject a checkpoint and recompute the entire prompt. The f
 Run this on a saved [Stories15M report](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/p21-p28/receipts/stories.json):
 
 ```sh
-tools/ctx check build/recorded/p21-p28/receipts/stories.json
+tools/ctx check build/recorded/prompts/receipts/stories.json
 ```
 
 The [verifier](../../tools/ctx_cert.py) checks the expected source, restored positions and byte counts, then compares every generated ID and the decoded text with the reference. It also checks timing consistency. A single matching first token does not establish parity for the remaining 63. For a new executable, use [`ctx certify`](../certification.md#run-the-gate) to collect the report first.

@@ -23,10 +23,10 @@ identifies the original as Q5_K. Its seven Unsloth hashes at
 git clone --depth 1 --branch v0.2.13 https://github.com/Niko1221/Strata.git build/strata-old
 
 # Host check. Omit "$PACK" to make a temporary index with Strata's packer.
-sh benchmarks/4090-ds41/strata.sh "$MODEL" "$PACK"
+sh benchmarks/deepseek/strata.sh "$MODEL" "$PACK"
 
 # Full CUDA loader on the 4090, after the host check or run.sh verified the same files:
-sh benchmarks/4090-ds41/strata.sh --verified --cuda "$MODEL" "$PACK"
+sh benchmarks/deepseek/strata.sh --verified --cuda "$MODEL" "$PACK"
 ```
 
 Set `STRATA_SRC` for a checkout elsewhere. The script checks commit

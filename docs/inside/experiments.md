@@ -20,7 +20,7 @@ The [DeepSeek driver](../../ds41/README.md#optional-http-ranges-p37) tackles the
 
 The [range store](../../ds41/range_store.py) checks the response bounds and digest, writes the verified bytes and syncs them before recording completion. A later process rechecks cached data on first use. A request for one expert matrix can trigger bounded prefetch of related matrices. Offline mode fails on a miss. A download budget limits requested bytes during a run; it does not evict old ranges from disk.
 
-The [restricted 4090 replay](../../benchmarks/p29-p37/REPORT.md#rtx-4090) generated the same four IDs for one fixed input across 11 requests. This is useful evidence for the reader and the prefix restart. The manifest cannot cover arbitrary prompts or establish full-model throughput.
+The [restricted 4090 replay](../../benchmarks/deepseek/REPLAY.md) generated the same four IDs for one fixed input across 11 requests. This is useful evidence for the reader and the prefix restart. The manifest cannot cover arbitrary prompts or establish full-model throughput.
 
 ## Two smaller experiments isolate the boundaries
 

@@ -112,7 +112,7 @@ Reuse    36 tokens    0 prefetched this request
 File     0 B read    453 KiB written
 ```
 
-Run `tools/ctx top build/pages` in a second terminal for live updates. Press Space to pause and `q` to quit. To see the example without installing a model, run `make benchmark-data` and then `tools/ctx top build/recorded/p21-p28/demo.stats.json --once`.
+Run `tools/ctx top build/pages` in a second terminal for live updates. Press Space to pause and `q` to quit. To see the example without installing a model, run `make benchmark-data` and then `tools/ctx top build/recorded/prompts/demo.stats.json --once`.
 
 ### Page store options
 
@@ -168,4 +168,4 @@ The engine defines the sequence bytes. They can include attention or recurrent s
 
 The prompt driver stops at the input boundary. Use [named sessions](../docs/sessions.md) to preserve the sampler and RNG during generation. Neither mode saves external tools or speculative execution state.
 
-[Current CPU results and reproduction](../benchmarks/p21-p28/REPORT.md) · [Earlier whole-record results](../benchmarks/cpu-v1/REPORT.md)
+[Current CPU results and reproduction](../benchmarks/prompts/REPORT.md) · [Earlier whole-record results](../benchmarks/cpu-v1/REPORT.md)

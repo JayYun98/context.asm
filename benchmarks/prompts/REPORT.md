@@ -269,7 +269,7 @@ The optional diagnostic build wraps function calls with clocks. The old adapter 
 
 ```sh
 make paged
-make -C llama-cpp -f Makefile -f ../benchmarks/p21-p28/probe.mk probe
+make -C llama-cpp -f Makefile -f ../benchmarks/prompts/probe.mk probe
 mkdir build/before
 git archive 5d0cdae | tar -xf - -C build/before
 make -C build/before build/libcontext.a
@@ -280,11 +280,11 @@ make -C build/before/llama-cpp LLAMA_SRC="$PWD/build/llama" \
 Use a new output directory for each run. The example uses a writable tmpfs with at least 256 MiB available for the pressure phase. Set `--scratch` to a different directory if needed. The paired measurements and diagnostic runs use the usual temporary directory. No command rents a machine.
 
 ```sh
-python3 -B benchmarks/p21-p28/run.py build/replay \
+python3 -B benchmarks/prompts/run.py build/replay \
   --baseline build/before/build/ctx-llama \
   --models build/stories.gguf build/mamba.gguf build/qwen35.gguf \
   --request-seconds 32400 --full-grid --scratch /dev/shm
-python3 -B benchmarks/p21-p28/report.py build/replay --request-seconds 32400 --full-grid
+python3 -B benchmarks/prompts/report.py build/replay --request-seconds 32400 --full-grid
 ```
 
 `--seconds` sets the minimum elapsed pressure time. `--request-seconds` counts only the sum of durations measured between context reset and the last token, excluding model startup and gaps between requests. `--full-grid` requires 16 page and RAM combinations per profile, each with and without lookahead. Omit all three options for a single rotation. For a shorter check of a single model run `tools/ctx certify build/ctx-llama build/stories.gguf`. The optional [Metal test](../../tests/metal/README.md) has its own macOS runner.
@@ -294,11 +294,11 @@ python3 -B benchmarks/p21-p28/report.py build/replay --request-seconds 32400 --f
 The runner atomically publishes each completed process pair. If the pressure phase stops after at least one pair, use the existing receipts and choose a **new** trace filename. The collector checks the executable, weights, inputs, schedule and recorded streams. It regenerates the controls before starting another fresh directory. Time between the two collectors is excluded. Limits are cumulative.
 
 ```sh
-python3 -B benchmarks/p21-p28/endurance.py build/continued.json.gz \
+python3 -B benchmarks/prompts/endurance.py build/continued.json.gz \
   --resume-from build/replay/pressure.json.gz --receipts build/replay/receipts \
   --binary build/ctx-llama --models build/stories.gguf build/mamba.gguf build/qwen35.gguf \
   --request-seconds 32400 --full-grid --scratch /dev/shm
-python3 -B benchmarks/p21-p28/report.py build/replay \
+python3 -B benchmarks/prompts/report.py build/replay \
   --pressure build/continued.json.gz --request-seconds 32400 --full-grid
 ```
 

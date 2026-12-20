@@ -19,7 +19,7 @@ cmake -S q4 -B build/q4 -G Ninja -DSTRATA=/path/to/Strata-0.2.30 \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DQ4LITE_CUDA_ARCH=89
 cmake --build build/q4 -j 8 --target context-q4 strata-reference
 build/q4/context-q4 --model /path/to/ultra.strata --ple-gguf /path/to/ple8.gguf \
-  --prompts build/recorded/4090-p8/results/gate.csv --device 0 --gen 100 \
+  --prompts build/recorded/qwen4/gate.csv --device 0 --gen 100 \
   --kv int8 --max-ctx 131072 --chunk 1024 --vram-reserve 1536
 ```
 
@@ -55,5 +55,5 @@ builds the same [runner](runner.cpp) with upstream ElasticExperts instead.
   publishes their pointers. Surplus chunks above initial capacity are freed.
   `lent` and `returned` count VMM chunks, not tokens or bytes.
 
-The [measurements](../benchmarks/4090-p8/REPORT.md) include the parity
+The [measurements](../benchmarks/qwen4/REPORT.md) include the parity
 gates, sampled VRAM and a separate forced loan test.

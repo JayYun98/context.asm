@@ -39,7 +39,7 @@ A budget counts retained page data. It excludes the model, metadata, assembly sc
 
 This mechanism only knows about states the engine published. It never watches an engine's live tensors for changes. Capture again when you want the new state to survive.
 
-See the [tier API](../tiering.md), [policy test](../../tests/test_tiering.c) and [RTX 4090 allocation checks](../../benchmarks/p29-p37/REPORT.md#rtx-4090).
+See the [tier API](../tiering.md), [policy test](../../tests/test_tiering.c) and [RTX 4090 allocation checks](../../benchmarks/deepseek/REPLAY.md).
 
 ---
 

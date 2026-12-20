@@ -39,7 +39,7 @@ results/
 /benchmarks/**/*.csv
 /benchmarks/**/*.tsv
 /benchmarks/**/*.json
-!/benchmarks/p29-p37/1214-replay.json
+!/benchmarks/deepseek/1214-replay.json
 /benchmarks/**/*.jsonl
 /benchmarks/**/*.gz
 /benchmarks/**/*.gpu

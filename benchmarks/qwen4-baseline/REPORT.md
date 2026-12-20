@@ -1,6 +1,6 @@
 # RTX 4090 실측 · 2026-12-15
 
-Vast.ai 단일 RTX 4090(24,564 MiB, PCIe 4.0 x16, 드라이버 610.57.04), Ubuntu 24.04 컨테이너, 호스트 메모리 한도 약 171 GiB. GPU 작업은 순차 실행했다. [집계 스크립트](summarize.py)는 저장소 루트에서 `make benchmark-data` 후 `python3 benchmarks/2026-12-15-4090/summarize.py`로 실행한다.
+Vast.ai 단일 RTX 4090(24,564 MiB, PCIe 4.0 x16, 드라이버 610.57.04), Ubuntu 24.04 컨테이너, 호스트 메모리 한도 약 171 GiB. GPU 작업은 순차 실행했다. [집계 스크립트](summarize.py)는 저장소 루트에서 `make benchmark-data` 후 `python3 benchmarks/qwen4-baseline/summarize.py`로 실행한다.
 
 **판정:** Strata에서 VRAM을 넘는 본체를 실행했다. context.asm은 RAM과 파일에서 GPU 체크포인트를 복원했지만, 출력 일치 검사를 통과하지 못했다. 두 엔진은 포맷·양자화·출력 길이가 달라 수치를 서로의 가속 배수로 비교할 수 없다.
 
@@ -79,8 +79,8 @@ Path("llm-asm/context.domain").write_bytes(hashlib.sha256(b"ctx-e21174f/9ac1d6d2
 PY
 make -s -C llm-asm Q4_DISK=1 test all
 mkdir -p build/vast-4090
-cp benchmarks/2026-12-15-4090/trace.py build/vast-4090/
-sh benchmarks/2026-12-15-4090/trace.sh
+cp benchmarks/qwen4-baseline/trace.py build/vast-4090/
+sh benchmarks/qwen4-baseline/trace.sh
 ```
 
 본 실행의 qwen35 SHA-256은 `a2efed1b808f3b547b223cff8acfb0fbc10d3c342ba3339a32f2aa547e2d62b0`. 별도 q4trace는 검증 전용이며 속도 측정에는 쓰지 않았다. 이 폴더의 Python 스크립트, fetch.sh, [gpu_parity.py](../../tests/gpu_parity.py), llm-asm/build/disk/qwen35, build/vast-4090/q4trace를 GPU 호스트의 새 /root/ctx에 함께 둔다. 저장소와 프로필이 비어 있는 상태에서 시작한다. GPU 번호는 호스트마다 다시 확인한다. 아래 검사는 각각 실행하고 종료 상태를 보관한다.
@@ -100,7 +100,3 @@ python3 summarize.py .
 ```
 
 표본이 작아 p95/p99는 추정하지 않았다. 다중 사용자 처리량, 노드 간 전송, 물리 NVMe 쓰기량, AMD GPU는 이번 측정 범위에 포함되지 않는다.
-
-## 임대 기록
-
-2026-12-15 19:54~20:12 KST, 반납 직전 약 1,048초. GPU와 120GB 디스크 합계 $0.345/시간, 네트워크 양방향 각각 $0.130208/100GB. 알려진 다운로드 약 82.66 GB 기준 $0.10 + $0.108 ≈ **$0.21 추정**. 이미지·패키지 등 추가 트래픽과 실제 정산액은 미확인. 삭제 후 작업용 ID와 라벨 조회 결과 0대.

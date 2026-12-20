@@ -1,6 +1,6 @@
-# Generation restart and GPU checks
+# Generation restart on CPU
 
-2026-12-20. The local test stops while decoding, closes the worker, opens a saved session in another process and generates the remaining IDs. The separate RTX 4090 run tests CUDA transfers, range-backed weights and a **prompt prefix** restart.
+2026-12-20. The local test stops while decoding, closes the worker, opens a saved session in another process and generates the remaining IDs. The separate [RTX 4090 run](../deepseek/REPLAY.md) tests CUDA transfers, range-backed weights and a **prompt prefix** restart.
 
 ## Local generation
 
@@ -53,32 +53,6 @@ The [lifecycle checks](https://github.com/JayYun98/context.asm/blob/ce926a2179e5
 - With the real [llama-server slot test](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/p29-p37/results/slot.json), we saved 228,820 bytes, killed the server, started a fresh one and reused all 33 evaluated positions. The 17 + 31 greedy IDs matched the continuous 48. An incompatible configuration failed. This server experiment does not checkpoint the RNG.
 - Docker reported `ENOSYS` for `io_uring_setup`. We ran both the [raw ring test](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/p29-p37/results/ring-vm.log) and [paged store](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/p29-p37/results/paged-vm.log) with a separate x86-64 Linux 6.12.115 guest. Auto and required ring modes each completed 21 ring reads. Worker mode completed 21 child reads.
 
-## RTX 4090
-
-[GPU receipt](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/p29-p37/results/4090.json). One RTX 4090 with 24,564 MiB, NVIDIA driver 595.99.02, CUDA 12.8.93, Core i9-13900KS, 194,187,886,592 bytes of container RAM and a 500 GiB filesystem. The host reported WD_BLACK SN850X NVMe drives. The container reported `nproc=2` despite a higher nominal CPU quota. We requested 32 threads. Maya logged two for routed CPU experts. The container denied ring setup with `EPERM`. The adapter used native buffered reads. Neither filesystem allocation nor elapsed time measures physical NVMe throughput.
-
-The [CUDA adapter](../../paged/cuda.cu) issued three outstanding uploads and three downloads with a 37-byte final page. The test checked byte equality, a busy shrink, three evictions and allocation release and reattachment under a synthetic reserve. Counters including subsequent reads were 524,325 bytes H2D and 1,572,975 D2H. The inference test below runs a separate CUDA application.
-
-### DeepSeek-V4.1-Flash-1214 UD-Q2_K_XL
-
-The [restricted index](1214-replay.json) pins digests for the seven GGUF headers, dense data, padding and a subset of expert matrices and Engram rows. Its 4,281 ranges cover 23,456,194,621 bytes. The digests came from the [prior diagnostic](../4090-ds41/diagnostic-2026-12-20/README.md), the actual GGUF headers and a padding read. The revision is `d84dcdef7b153330554f89c54070152486b12b8f`. The index refuses reads outside this subset. It cannot verify arbitrary prompts or the complete seven shards.
-
-We prepared 4,053 ranges, 22,426,583,101 bytes. The last two expert layers were left for inference. The live run requested 988,968,960 additional bytes over HTTPS, including 212,244,480 prefetched bytes. It revalidated 21,790,863,421 cached bytes. The next process, without an HTTP origin, revalidated 22,779,832,381 bytes. It made zero HTTP requests.
-
-The driver used the pinned Maya kernels, 150 GB host budget, 4,096 positions, no draft and greedy sampling. Every request used `[0, 19, 13, 19, 31]`. The result was `[20, 201, 20, 13]` in **11/11 requests**, 44 repeated ID positions. No expert reads failed or were skipped. A separate capture wrote 2,733,071 bytes at input position 4. The next process loaded that prefix from file and used the last input ID to recover the logits.
-
-| Process | Requests | TTFT after READY | tok/s |
-|---|---:|---:|---:|
-| Online, missing ranges | 1 | 20,720.40 ms | 0.291 |
-| Offline, first request | 1 | 10,884.40 ms | 0.717 |
-| Offline, warm median | 7 | 2,550.91 ms | 1.682 |
-| Offline, capture prefix | 1 | 9,745.53 ms | 0.715 |
-| Offline, restore prefix | 1 | 2,933.10 ms | 0.590 |
-
-TTFT starts when the worker handles a request, not at process creation. Each rate covers three decode intervals. Warm rates ranged from 1.673 to 1.696 tok/s. The previous diagnostic reported 22.44 tok/s under a different CPU allocation and loader. These short measurements do not isolate either factor. The [full 192-position comparison](../4090-ds41/REPORT.md) remains separate.
-
-Vast.ai billed $0.013 for a first host that never became ready and $0.377 for the second one, **$0.390 total**. Both instances were destroyed. The second invoice split into $0.150 compute, $0.100 storage, $0.126 inbound and $0.001 outbound.
-
 ## Reproduce
 
 Check the [archived arrays](../README.md#verify-the-recorded-runs), original layout comparison, slot counts and GPU receipt without a model or GPU:
@@ -90,7 +64,7 @@ make test-session-report
 Build the [pinned adapter](../../llama-cpp/README.md#build). For the [short](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/p29-p37/results/local.jsonl.gz) and [long](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/p29-p37/results/long.jsonl.gz) trials use the exact GGUF hashes in each first JSON line. Start with unused output paths. The runner records the current build hashes and refuses to overwrite traces.
 
 ```sh
-b=benchmarks/p29-p37
+b=benchmarks/sessions
 python3 -B "$b/run.py" build/local.jsonl build/stories15M-q8_0.gguf \
   build/mamba-130m-hf.F16.gguf build/Qwen3.5-0.8B-Q4_K_M.gguf
 python3 -B "$b/run.py" build/long.jsonl build/stories15M-q8_0.gguf \
@@ -99,15 +73,3 @@ python3 -B "$b/report.py" build/local.jsonl build/long.jsonl
 make test-sessions MODEL=build/stories15M-q8_0.gguf OTHER_MODEL=build/mamba-130m-hf.F16.gguf
 make test-slots MODEL=build/stories15M-q8_0.gguf SERVER=build/server/bin/llama-server
 ```
-
-For the GPU check, follow the [range build](../../ds41/README.md#optional-http-ranges-p37) in a working directory with `app/`, `maya/` and an unused `ctx/` build directory. Use a fresh local filesystem with sparse files. The next commands download real model ranges. The budgets count requested HTTP data, not disk usage, Git traffic or rental charges.
-
-```sh
-make -C app test-tiering test-cuda
-CTX_DS41_RANGES=ON bash app/ds41/build.sh maya ctx
-bash app/ds41/test.sh ctx
-python3 -B app/benchmarks/p29-p37/prime.py cache --budget 24500000000
-bash app/benchmarks/p29-p37/replay.sh
-```
-
-The script writes `results/*.out` and `results/*.log`. An offline miss on another input or an unsupported layout must stop generation. To use other inputs, publish a full digest index using the original weights as described in [the range loader instructions](../../ds41/README.md#optional-http-ranges-p37).

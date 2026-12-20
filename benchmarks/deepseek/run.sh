@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Launch from the directory containing weights, app, stock, ctx, s5, llbuild and maya.
 set -euo pipefail
-bench=app/benchmarks/4090-ds41
+bench=app/benchmarks/deepseek
 out=${1:?new results directory}
 mkdir "$out"
 (cd weights

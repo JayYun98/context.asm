@@ -17,13 +17,13 @@ The [Linux overlay](../../llm-asm/README.md) restores a complete chunk **strictl
 
 [![The cold worker evaluates all 16,075 tokens. The restarted worker restores 31 chunks and evaluates the last 203.](../assets/qwen4-restart.png)](https://github.com/JayYun98/context.asm/blob/ce926a2179e599ab393396ca5730c9d0c860ae46/benchmarks/4090-p8/results/native-final.jsonl)
 
-With Qwen4-35B-A3B IQ4_XS, FP16 KV and MTP disabled, the new process matched all 100 greedy IDs. The [test harness](../../benchmarks/4090-p8/native_gate.py) also read 391,217,152 bytes back from the GPU for the longest hit. This was a prompt restore. It did not test resuming a random sampler on the GPU.
+With Qwen4-35B-A3B IQ4_XS, FP16 KV and MTP disabled, the new process matched all 100 greedy IDs. The [test harness](../../benchmarks/qwen4/native_gate.py) also read 391,217,152 bytes back from the GPU for the longest hit. This was a prompt restore. It did not test resuming a random sampler on the GPU.
 
 ## llama.cpp: preserve the shape of prefill
 
 The [CPU adapter](../../llama-cpp/checkpoint.cpp) takes a different approach. Its default prompt record holds the entire sequence and the unsampled logits for the next token. A matching prompt can sample immediately. A different ending requires a new prefill, even if most IDs match.
 
-For extensions, `--boundary chunk32` uses 32-token microbatches in both the cached worker and its control. That last condition matters. In the [original failure](../../benchmarks/p21-p28/REPORT.md#why-exact-prompt-matching-is-the-default), evaluating 186 tokens as 37, 148 and 1 changed the output even without serialization.
+For extensions, `--boundary chunk32` uses 32-token microbatches in both the cached worker and its control. That last condition matters. In the [original failure](../../benchmarks/prompts/REPORT.md#why-exact-prompt-matching-is-the-default), evaluating 186 tokens as 37, 148 and 1 changed the output even without serialization.
 
 ## What the timing table measures
 
@@ -38,7 +38,7 @@ The worker processes A, switches to B, then returns to A. These are medians of s
 
 On Qwen3.5 the exact hit skipped all 135 positions. The aligned run still needed seven. The large timing difference is in prefill. Generating all 64 IDs took 12.97 s with the exact cache off and 6.68 s on a RAM hit.
 
-All 38,400 IDs in the timing comparison matched their controls. The separate [pressure test](../../benchmarks/p21-p28/REPORT.md#checkpoint-churn-and-restarts) matched **1,777,664 generated IDs** across 77 restarts and 10,586 evictions. Recompute the table and count with `make -s test-report`.
+All 38,400 IDs in the timing comparison matched their controls. The separate [pressure test](../../benchmarks/prompts/REPORT.md#checkpoint-churn-and-restarts) matched **1,777,664 generated IDs** across 77 restarts and 10,586 evictions. Recompute the table and count with `make -s test-report`.
 
 ## What a third adapter must decide
 

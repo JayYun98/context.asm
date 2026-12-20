@@ -24,7 +24,7 @@ clone "$src/build/strata-old" Niko1221/Strata d2f096475817d4666c364c820b0ca830f7
 make -C "$src" all
 cmake -S maya -B stock -G Ninja -DCMAKE_BUILD_TYPE=Release -DMAYA_ENABLE_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=89
 cmake --build stock --target maya-ds4 -j "${JOBS:-12}"
-b="$src/benchmarks/4090-ds41"
+b="$src/benchmarks/deepseek"
 bash "$src/ds41/build.sh" maya ctx
 sh "$b/llama.sh" llama llbuild
 python3 "$b/strata_q5.py" "$src/build/strata-old" maya strata5

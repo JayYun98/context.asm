@@ -1,6 +1,6 @@
 # context-ds41
 
-Experimental Linux x86-64 driver for DeepSeek-V4.1-Flash-1214 GGUF. The [RTX 4090 replay](../benchmarks/p29-p37/REPORT.md#rtx-4090) used a restricted set of weight ranges for one fixed input. The [full model comparison](../benchmarks/4090-ds41/REPORT.md) remains incomplete.
+Experimental Linux x86-64 driver for DeepSeek-V4.1-Flash-1214 GGUF. The [RTX 4090 replay](../benchmarks/deepseek/REPLAY.md) used a restricted set of weight ranges for one fixed input. The [full model comparison](../benchmarks/deepseek/REPORT.md) remains incomplete.
 
 ## Build and run
 
@@ -16,7 +16,7 @@ For a local directory `weights/` containing exactly the seven original GGUF file
 
 ```sh
 git -C maya checkout --detach e625ac9a3438a1bc647d616028f574f738eb926e
-(cd weights && sha256sum -c ../app/benchmarks/4090-ds41/SHA256SUMS)
+(cd weights && sha256sum -c ../app/benchmarks/deepseek/SHA256SUMS)
 python3 maya/tools/ds4/pack_gguf.py --model weights --out pack
 mkdir -m 700 prefix
 ctx/context-ds41 pack 32 150 4096 prefix
@@ -24,7 +24,7 @@ ctx/context-ds41 pack 32 150 4096 prefix
 
 Arguments: pack directory, CPU threads, host cache budget in decimal GB, maximum context and optional private checkpoint directory. Use one writer per directory and a new directory for each immutable model and execution profile. The backend identity includes filenames, sizes and geometry, not the weight contents. Omit the directory to turn prefix reuse off.
 
-After `READY`, send `GEN 32 id,id,...` on stdin, substituting the input token IDs. The driver emits one `T id` per greedy output, including past EOS, then `DONE`. Send `QUIT` to close. The [prompt generator](../benchmarks/4090-ds41/prompts.py) uses the tokenizer from the pack.
+After `READY`, send `GEN 32 id,id,...` on stdin, substituting the input token IDs. The driver emits one `T id` per greedy output, including past EOS, then `DONE`. Send `QUIT` to close. The [prompt generator](../benchmarks/deepseek/prompts.py) uses the tokenizer from the pack.
 
 ## Ownership and limits
 
@@ -34,7 +34,7 @@ After `READY`, send `GEN 32 id,id,...` on stdin, substituting the input token ID
 
 ## Optional HTTP ranges (P37)
 
-The [RTX 4090 replay](../benchmarks/p29-p37/REPORT.md#rtx-4090) includes a limited manifest and commands for one fixed input. That v2 manifest pins individual Engram rows and rejects all unlisted ranges. Use the v1 publisher below for a model you have verified in full.
+The [RTX 4090 replay](../benchmarks/deepseek/REPLAY.md) includes a limited manifest and commands for one fixed input. That v2 manifest pins individual Engram rows and rejects all unlisted ranges. Use the v1 publisher below for a model you have verified in full.
 
 Build and runtime default to local files. Use Linux x86-64, Python 3.10+ and the Maya revision above. Run the CPU checks from the parent of `app/` with a short writable build path. They use NASM without liburing, the pinned packer, ExpertStore and EgReader, a generated GGUF and an HTTP server on loopback.
 
@@ -50,7 +50,7 @@ The publisher needs the complete original GGUF set and trusted checksums for tha
 ```sh
 rev=d84dcdef7b153330554f89c54070152486b12b8f
 python3 -B app/ds41/ranges.py publish --maya maya --revision "$rev" \
-    --weights weights --sums app/benchmarks/4090-ds41/SHA256SUMS --manifest model.json
+    --weights weights --sums app/benchmarks/deepseek/SHA256SUMS --manifest model.json
 ```
 
 On the inference machine, set `PIN` to that trusted digest. Set `BASE` to the HTTPS shard directory template, for example `https://host.example/models/{revision}/UD-Q2_K_XL`. The launcher substitutes the exact revision and appends each shard name. Only loopback also accepts HTTP. Use a server that returns identity-encoded 206 responses with exact Content-Range and Content-Length. No credentials or signed URLs belong in the index.

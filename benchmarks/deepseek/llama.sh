@@ -22,7 +22,7 @@ target_link_libraries(llama-ds41 PRIVATE llama)
 EOF
 
 cmake -S "$project" -B "$project/build" \
-    -DLLAMA_SOURCE="$src" -DBENCH_SOURCE="$here/llama.cpp" \
+    -DLLAMA_SOURCE="$src" -DBENCH_SOURCE="$here/llama_driver.cpp" \
     -DCMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE="$out" -DCMAKE_BUILD_TYPE=Release \
     -DBUILD_SHARED_LIBS=OFF -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=89
 cmake --build "$project/build" --config Release --target llama-ds41 \

@@ -3,7 +3,7 @@ PROBES := llama_process llama_memory_clear llama_state_seq_get_size llama_state_
 
 .PHONY: probe
 probe: $(OUT)
-	$(CC) -std=gnu11 -Wall -Wextra -Werror -O2 $(INCLUDES) -c ../benchmarks/p21-p28/probe.c -o ../build/probe.o
+	$(CC) -std=gnu11 -Wall -Wextra -Werror -O2 $(INCLUDES) -c ../benchmarks/prompts/probe.c -o ../build/probe.o
 	$(CXX) -std=c++17 -Wall -Wextra -O2 $(INCLUDES) \
 		-DENGINE_HASH='"$(shell sha256sum $(LIBS) | cut -c1-64 | sha256sum | cut -c1-64)"' \
 		main.cpp checkpoint.cpp driver.cpp session.cpp ../build/probe.o ../build/sha256.o $(LINK) \

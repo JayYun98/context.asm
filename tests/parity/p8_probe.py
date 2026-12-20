@@ -23,7 +23,7 @@ from gpu_parity import run
 
 
 def prompt(tag, repeats):
-    """Byte-identical to the 2026-12-15-4090 native workload."""
+    """Byte-identical to the qwen4-baseline native workload."""
     return (b"<|im_start|>user\n" + tag.encode() +
             b": Write a long story including every color from this list. " +
             b"red blue green yellow " * repeats +

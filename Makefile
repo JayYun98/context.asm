@@ -70,14 +70,14 @@ benchmark-data:
 
 test-cert: benchmark-data
 	python3 -B tests/test_cert.py -v
-	@for file in build/recorded/p21-p28/receipts/*.json build/recorded/p21-p28/prefix/*.json; do tools/ctx check "$$file" || exit 1; done
+	@for file in build/recorded/prompts/receipts/*.json build/recorded/prompts/prefix/*.json; do tools/ctx check "$$file" || exit 1; done
 
 test-report: test-cert test-session-report
-	python3 -B benchmarks/p21-p28/report.py --check-docs --full-grid --request-seconds 32400
+	python3 -B benchmarks/prompts/report.py --check-docs --full-grid --request-seconds 32400
 
 test-session-report: benchmark-data
-	python3 -B benchmarks/p29-p37/report.py --recorded
-	python3 -B benchmarks/p29-p37/verify_gpu.py build/recorded/p29-p37/results/4090.json
+	python3 -B benchmarks/sessions/report.py --recorded
+	python3 -B benchmarks/deepseek/verify_gpu.py build/recorded/deepseek/4090.json
 
 test-sessions: paged
 	test -f "$(MODEL)" && test -x build/ctx-llama

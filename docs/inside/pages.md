@@ -25,7 +25,7 @@ The first session writer compared page zero with page zero, page one with page o
 
 The [session packer](../../bindings/python/context_asm/alignment.py) tries a bounded forward search for entire 16 KiB pages from the previous save. It groups reusable pages, stores the remaining fragments and appends the logical offsets with a `CTXMAP01` trailer. On read, it reconstructs the original byte order before the session checks its digest. If the search fails or the layout would exceed the record limit, it can keep the original layout.
 
-In the [4,096-token Stories15M trial](../../benchmarks/p29-p37/REPORT.md#what-changed-on-disk), the final save went from 28,523,654 to 6,346,654 new page bytes. That is **22.24% of the logical checkpoint**. Short Mamba saves still wrote 100%. The engine serialized a full state in both cases. These counters measure page bodies, not physical SSD writes.
+In the [4,096-token Stories15M trial](../../benchmarks/sessions/REPORT.md#what-changed-on-disk), the final save went from 28,523,654 to 6,346,654 new page bytes. That is **22.24% of the logical checkpoint**. Short Mamba saves still wrote 100%. The engine serialized a full state in both cases. These counters measure page bodies, not physical SSD writes.
 
 ## What a crash can interrupt
 

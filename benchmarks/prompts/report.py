@@ -16,7 +16,7 @@ import sharing
 from ctx_cert import require, same_ids, verify
 
 HERE = Path(__file__).resolve().parent
-DIR = HERE.parents[1] / "build/recorded/p21-p28"
+DIR = HERE.parents[1] / "build/recorded/prompts"
 NAMES = {"stories": "Stories15M Q8_0", "mamba": "Mamba 130M F16",
          "qwen35": "Qwen3.5 0.8B Q4_K_M", "qwen35-chunk": "Qwen3.5 0.8B Q4_K_M, chunk32"}
 

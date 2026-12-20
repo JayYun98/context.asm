@@ -8,7 +8,7 @@ for name in live offline capture restore; do
 done
 test ! -e prefix
 chmod 700 cache
-args=(python3 -uB app/ds41/ranges.py run --maya maya --manifest app/benchmarks/p29-p37/1214-replay.json
+args=(python3 -uB app/ds41/ranges.py run --maya maya --manifest app/benchmarks/deepseek/1214-replay.json
  --pin b5cfe7c024dbf3cf48407e4214f86a266ee09de5e22ccd1eeb80dbaeba5fbb89 --revision d84dcdef7b153330554f89c54070152486b12b8f
  --cache cache --prefetch 2)
 base='https://huggingface.co/unsloth/DeepSeek-V4.1-Flash-1214-GGUF/resolve/{revision}/UD-Q2_K_XL'

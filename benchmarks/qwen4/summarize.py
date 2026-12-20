@@ -8,7 +8,7 @@ import sys
 
 if not __debug__:
     raise SystemExit("Assertions required")
-root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[2] / "build/recorded/4090-p8/results"
+root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[2] / "build/recorded/qwen4"
 
 
 def read(name):

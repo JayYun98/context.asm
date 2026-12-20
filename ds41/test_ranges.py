@@ -174,7 +174,7 @@ class TestRanges(unittest.TestCase):
             publish(MAYA, self.root, self.sums, REV, self.root / "bad")
 
     def test_restricted_replay(self):
-        directory = Path(__file__).resolve().parents[1] / "benchmarks/p29-p37"
+        directory = Path(__file__).resolve().parents[1] / "benchmarks/deepseek"
         sys.path.insert(0, str(directory))
         try:
             from prime import PIN, REV as revision, jobs
