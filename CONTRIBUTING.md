@@ -4,6 +4,12 @@ Start with a failing input or a reproducible workload. For a restore bug, includ
 
 [Open an issue](https://github.com/JayYun98/context.asm/issues/new) for a reproducible bug or a proposed adapter. For a sensitive report, contact the [maintainer](https://github.com/JayYun98) privately before posting details.
 
+## Keep runs local
+
+Put new traces, model files and test stores under `build/`. Use a fresh directory for each run. The [benchmark index](benchmarks/README.md#verify-the-recorded-runs) explains how to replay historical measurements under `build/recorded/`. Keep that directory separate from new measurements.
+
+Stage new source and documentation files before you run `make check-repo`. It checks local Markdown links and headings against tracked paths and reports tracked files that match the repository's ignore rules. A link to a private file fails even if the file exists on your machine.
+
 ## Choose a check
 
 Run commands from the repository root. Use Linux x86-64 for native targets. Start with `make test-session-report` for changes to the [restart results](benchmarks/sessions/REPORT.md). It reads [archived traces](benchmarks/README.md#verify-the-recorded-runs) from local Git history using Make and Python 3.9+.

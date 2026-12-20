@@ -64,7 +64,10 @@ test-python: paged
 test-rust: paged
 	cargo test --offline --manifest-path bindings/rust/Cargo.toml --target-dir build/rust
 
-.PHONY: benchmark-data
+.PHONY: check-repo benchmark-data
+check-repo:
+	python3 -B tests/check_repo.py
+
 benchmark-data:
 	python3 -B benchmarks/recorded.py
 
