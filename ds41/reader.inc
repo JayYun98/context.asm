@@ -17,13 +17,19 @@
                 }
             }
             ctx::Read reads[ctx::depth];
-            bool ok[ctx::depth], direct[ctx::depth]{};
+            bool ok[ctx::depth], direct[ctx::depth]{}, allowed[ctx::depth]{};
             for (int i = 0; i < n; ++i) {
                 const Job& j = jobs[i];
                 if (cfg_.before_read) cfg_.before_read(ReadNote{j.layer, j.e, j.r, j.guess, j.dst, j.off, j.len});
                 const auto f = static_cast<size_t>(j.file);
+                allowed[i] = f < files_.buf.size() && ctx::ranges::need(int(files_.buf[f]), j.off, j.len);
+                if (!allowed[i]) {
+                    reads[i] = {-1, nullptr, 0, 0, 0};
+                    continue;
+                }
                 const auto lead = j.off % kAlign;
-                if (f < files_.direct.size() && files_.direct[f] != os::kBadFd && !no_direct_[f].load()) {
+                if (!ctx::ranges::active() && f < files_.direct.size() &&
+                    files_.direct[f] != os::kBadFd && !no_direct_[f].load()) {
                     direct[i] = true;
                     reads[i] = {int(files_.direct[f]), j.dst, j.off - lead, os::direct_span(j.off, j.len), lead + j.len};
                 } else {
@@ -38,8 +44,12 @@
                 const bool native = !ok[i] && r.fd >= 0 && ctx::cc_ds41_read(r.fd, r.dst, r.length, r.start, r.minimum);
                 if ((ok[i] || native) && direct[i])
                     counts_.direct_bytes.fetch_add(j.len, std::memory_order_relaxed);
-                if (ok[i] || native || read(j, own, tried)) ctx::account(ok[i], native, j.guess, j.len);
-                else sp.bad.store(true, std::memory_order_release);
+                if (allowed[i] && (ok[i] || native || read(j, own, tried)))
+                    ctx::account(ok[i], native, j.guess, j.len);
+                else {
+                    ctx::ranges::fail();
+                    sp.bad.store(true, std::memory_order_release);
+                }
                 sp.left.fetch_sub(1, std::memory_order_acq_rel);
                 landed();
             }

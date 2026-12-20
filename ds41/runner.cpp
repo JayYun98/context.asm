@@ -1,5 +1,6 @@
 #include "ds4_model.hpp"
 #include "pager.hpp"
+#include "range_guard.hpp"
 #include "../context.h"
 #include <openssl/sha.h>
 #include <fcntl.h>
@@ -54,12 +55,12 @@ public:
         if (cache) cc_destroy(cache);
         if (dir >= 0) close(dir);
     }
-    void open(Model& m, const char *path, int context) {
+    void open(Model& m, const char *path, int context, const std::string& pin) {
         dir = ::open(path, O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
         struct stat st{};
         if (dir < 0 || fstat(dir, &st) || st.st_uid != geteuid() || (st.st_mode & 077))
             throw std::runtime_error("expected own private checkpoint directory (0700)");
-        const auto id = "context-ds41/v1/e625ac9a/" + std::to_string(context) + "/" + m.slot_identity();
+        const auto id = "context-ds41/v1/e625ac9a/" + std::to_string(context) + "/" + m.slot_identity() + pin;
         uint8_t domain[32];
         SHA256(reinterpret_cast<const uint8_t*>(id.data()), id.size(), domain);
         cache = cc_create(slots, record, domain);
@@ -88,6 +89,7 @@ public:
         if (hit.tokens < end) {
             if (!m.feed(ids.data() + hit.tokens, end - hit.tokens, 0, err))
                 throw std::runtime_error(err);
+            ctx::ranges::check();
             const auto bytes = m.slot_save(state, err);
             if (!bytes || !cc_put(cache, key, end, state.data(), bytes) || cc_status(cache) < 0)
                 throw std::runtime_error("checkpoint save failed: " + err);
@@ -118,6 +120,7 @@ static void serve(Model& m, Prefix& cache) {
         Clock::time_point first;
         for (int i = 0, tok = 0; i < n; ++i) {
             if (i && !m.step(tok, true, err)) throw std::runtime_error(err);
+            ctx::ranges::check();
             tok = m.sample(0, 1, 64, 0, 0, i);
             if (tok < 0 || tok >= m.vocab()) throw std::runtime_error("bad token");
             if (!i) first = Clock::now();
@@ -143,11 +146,31 @@ static void serve(Model& m, Prefix& cache) {
 }
 
 int main(int argc, char **argv) try {
+    std::string pin;
+    if (argc >= 2 && std::string(argv[1]) == "--ranges") {
+#ifdef CTX_DS41_RANGES
+        if (argc == 2) {
+            std::cout << "ds41-ranges-v1\n";
+            return 0;
+        }
+        pin = ctx::ranges::start(argv[2]);
+        --argc;
+        ++argv;
+#else
+        throw std::runtime_error("rebuild with CTX_DS41_RANGES=ON");
+#endif
+    }
     if (argc != 5 && argc != 6)
         throw std::runtime_error("usage: context-ds41 PACK CPU_THREADS CACHE_GB CONTEXT [PRIVATE_DIR]");
     const Budget b(number(argv[3], 2, 4096), argc == 6);
     maya::ds4::Options o;
     o.pack = argv[1];
+    if (!ctx::ranges::active() && !access((o.pack + "/.ranges").c_str(), F_OK))
+        throw std::runtime_error("sparse weights require ranges.py");
+    if (ctx::ranges::active()) {
+        o.vram_experts = 0;
+        o.expert_cache = false;
+    }
     o.gpus = {0};
     o.cpu_threads = number(argv[2], 1, 512);
     o.max_context = number(argv[4], 32, 1048576);
@@ -167,9 +190,10 @@ int main(int argc, char **argv) try {
     Model model;
     std::string err;
     if (!model.load(o, err)) throw std::runtime_error(err);
+    ctx::ranges::check();
     std::cerr << model.describe();
     Prefix cache;
-    if (argc == 6) cache.open(model, argv[5], o.max_context);
+    if (argc == 6) cache.open(model, argv[5], o.max_context, pin);
     serve(model, cache);
     return 0;
 } catch (const std::exception& e) {

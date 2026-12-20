@@ -1,0 +1,6 @@
+async mode=0 ring=21 worker=0 ring_error=0
+async mode=1 ring=0 worker=21 ring_error=0
+async mode=2 ring=21 worker=0 ring_error=0
+
+P23 guest wait status 0
+[    4.123627] reboot: Power down

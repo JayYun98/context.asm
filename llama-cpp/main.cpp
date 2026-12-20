@@ -1,5 +1,6 @@
 #include "checkpoint.hpp"
 #include "driver.hpp"
+#include "session.hpp"
 #include "llama-cpp.h"
 #include <nlohmann/json.hpp>
 extern "C" {
@@ -29,7 +30,7 @@ using std::runtime_error;
 
 // The reference driver fixes all execution options. Bump this recipe when
 // changing them. The model bytes include its tokenizer. Use immutable files.
-static std::array<uint8_t, 32> domain(const char *path, const char *scope,
+std::array<uint8_t, 32> domain(const char *path, const char *scope,
                                      const std::string &boundary) {
     static constexpr char profile[] =
         "ctx-llama/1;seq0;cpu;ctx512;batch512;threads1;kv=f16;greedy;" ENGINE_HASH;
@@ -51,7 +52,7 @@ static std::array<uint8_t, 32> domain(const char *path, const char *scope,
     return result;
 }
 
-static ids tokenize(const llama_vocab *vocab, const std::string &prompt, int limit) {
+ids tokenize(const llama_vocab *vocab, const std::string &prompt, int limit) {
     if (prompt.size() > 65536) throw runtime_error("input line too long");
     std::vector<llama_token> tokens(limit);
     const int n = llama_tokenize(vocab, prompt.data(), prompt.size(), tokens.data(), limit, true, false);
@@ -59,7 +60,7 @@ static ids tokenize(const llama_vocab *vocab, const std::string &prompt, int lim
     return ids(tokens.begin(), tokens.begin() + n);
 }
 
-static std::string text(const llama_vocab *vocab, const std::vector<llama_token> &tokens) {
+std::string text(const llama_vocab *vocab, const std::vector<llama_token> &tokens) {
     // This is a continuation, so the first generated space is significant.
     std::string result;
     std::vector<char> piece(128);
@@ -75,7 +76,7 @@ static std::string text(const llama_vocab *vocab, const std::vector<llama_token>
     return result;
 }
 
-static void process(llama_context *ctx, llama_batch_ext *batch, const uint32_t *tokens,
+void process(llama_context *ctx, llama_batch_ext *batch, const uint32_t *tokens,
                     int start, int count, bool logits) {
     llama_batch_ext_clear(batch);
     for (int i = 0; i < count; ++i) {
@@ -166,6 +167,7 @@ static void generate(int argc, char **argv) {
                              "LLAMA_KV_ROWS_DISABLE", "LLAMA_ATTN_ROT_DISABLE"}) {
         if (std::getenv(flag)) throw runtime_error(std::string("unset ") + flag + " for the fixed CPU profile");
     }
+    if (argc == 3 && !std::strcmp(argv[1], "--session-engine")) return decode_session(argv[2]);
     settings config(argc, argv);
     auto mp = llama_model_default_params();
     mp.n_gpu_layers = 0;
@@ -210,6 +212,7 @@ int main(int argc, char **argv) {
                      "          [--paged] [--ram-bytes N] [--storage-bytes N] [--page-bytes N]\n"
                      "          [--record-limit N] [--slots N] [--stats] [--lookahead] [--io auto|worker|ring]\n"
                      "          [--boundary auto|prompt|chunk32]\n"
+                     "Named sessions: tools/ctx run MODEL --session NAME --prompt TEXT\n"
                      "One text prompt per line. Use - to disable caching. Lookahead needs a finite batch.\n";
         return argc == 2 && !std::strcmp(argv[1], "--help") ? 0 : 2;
     }

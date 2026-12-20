@@ -89,7 +89,7 @@ void pc_reclaim(Store *s, Page *p) {
 
 static int load_index(Store *s, const Header *h) {
     if (h->slots != s->options.slots || h->limit != s->options.record_limit ||
-        h->page_bytes != s->options.page_bytes || h->storage != s->stats.storage_limit ||
+        h->page_bytes != s->options.page_bytes || h->storage != s->storage_ceiling ||
         !equal(h->domain, s->domain, sizeof(h->domain))) return -EXDEV;
 
     const uint8_t *cur = (const uint8_t *)(h + 1);
@@ -125,6 +125,7 @@ static int load_index(Store *s, const Header *h) {
     if (end != cur || s->stats.unique_pages * h->page_bytes > h->storage) return -EBADMSG;
     s->generation = h->generation;
     s->stats.storage_bytes = s->stats.unique_pages * h->page_bytes;
+    if (s->stats.storage_bytes > s->stats.storage_limit) return -ENOSPC;
     return 0;
 }
 
@@ -158,6 +159,7 @@ static int reopen_store(Store *s) {
 }
 
 void pc_detach(Store *s) {
+    pc_drain(s);
     pc_close_io(s);
     finish(s->fd);
     finish(s->dir);
@@ -297,7 +299,7 @@ int pc_commit(Store *s, Entry **plan, Entry *incoming) {
     copy(h->domain, s->domain, 32);
     h->slots = s->options.slots;
     h->limit = s->options.record_limit;
-    h->storage = s->stats.storage_limit;
+    h->storage = s->storage_ceiling;
     h->generation = s->generation + 1;
     uint8_t *cur = (uint8_t *)(h + 1);
     for (unsigned i = 0; i < s->options.slots; ++i) {
@@ -318,10 +320,10 @@ int pc_commit(Store *s, Entry **plan, Entry *incoming) {
         cur += e->pages * sizeof(Ref);
     }
     h->digest = cc_backend_digest((const Record *)h);
-    int rc = write_data(s, incoming);
+    int rc = incoming ? write_data(s, incoming) : 0;
     if (!rc) rc = replace_index(s, h);
     release(h, n);
-    if (!rc) {
+    if (!rc && incoming) {
         for (uint64_t i = 0; i < incoming->pages; ++i)
             incoming->part[i]->stored = 1;
     }

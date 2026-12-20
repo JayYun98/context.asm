@@ -12,7 +12,7 @@ bool supported(llama_context *ctx) {
            !llama_model_is_diffusion(model);
 }
 
-static bool at_boundary(llama_context *ctx, uint64_t count) {
+bool at_boundary(llama_context *ctx, uint64_t count) {
     const auto mem = llama_get_memory(ctx);
     if (!count || count > llama_n_ctx_seq(ctx) ||
         llama_memory_seq_pos_max(mem, 0) != llama_pos(count - 1)) return false;

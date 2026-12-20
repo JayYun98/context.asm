@@ -1,4 +1,5 @@
 /build/
+/.ctx-sessions/
 /bindings/rust/target/
 __pycache__/
 *.pyc

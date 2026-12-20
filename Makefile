@@ -32,7 +32,8 @@ build/libcontext.so: build/libcontext.so.1
 PAGED_FLAGS := -std=c11 -D_GNU_SOURCE -I. -O3 -Wall -Wextra -Werror -ffreestanding \
 	-fno-stack-protector -fno-builtin -fPIC -fvisibility=hidden
 PAGED_OBJECTS := build/context.o build/pages.o build/paged-store.o build/paged-storage.o \
-	build/paged-async.o build/paged-io.o build/paged-device.o
+	build/paged-async.o build/paged-io.o build/paged-device.o \
+	build/paged-tiering.o build/paged-policy.o
 
 build/paged-%.o: paged/%.c paged.h context.h $(wildcard paged/*.h) | build
 	$(CC) $(PAGED_FLAGS) -c $< -o $@
@@ -49,10 +50,12 @@ build/libcontext-paged.so.1: $(PAGED_OBJECTS)
 build/libcontext-paged.so: build/libcontext-paged.so.1
 	ln -sfn libcontext-paged.so.1 $@
 
-.PHONY: paged test-paged test-ring test-python test-rust test-cert test-report
+.PHONY: paged test-paged test-ring test-python test-rust test-cert test-report test-tiering test-cuda \
+	test-sessions test-slots test-session-report
 paged: build/libcontext-paged.a build/libcontext-paged.so
 
 test-python: paged
+	PYTHONPATH=bindings/python python3 -B tests/test_sessions.py -v
 	PYTHONPATH=bindings/python python3 -B tests/test_paged_format.py -v
 	PYTHONPATH=bindings/python python3 -B tests/test_bindings.py -v
 	PYTHONPATH=bindings/python python3 -B tests/test_admin.py -v
@@ -65,14 +68,35 @@ test-cert:
 	python3 -B tests/test_cert.py -v
 	@for file in benchmarks/p21-p28/receipts/*.json benchmarks/p21-p28/prefix/*.json; do tools/ctx check "$$file" || exit 1; done
 
-test-report: test-cert
+test-report: test-cert test-session-report
 	python3 -B benchmarks/p21-p28/report.py --check-docs --full-grid --request-seconds 32400
+
+test-session-report:
+	python3 -B benchmarks/p29-p37/report.py --recorded
+	python3 -B benchmarks/p29-p37/verify_gpu.py benchmarks/p29-p37/results/4090.json
+
+test-sessions: paged
+	test -f "$(MODEL)" && test -x build/ctx-llama
+	python3 -B tests/session_integration.py "$(MODEL)" $(if $(OTHER_MODEL),"$(OTHER_MODEL)")
+
+test-slots: paged
+	test -f "$(MODEL)" && test -x "$(SERVER)"
+	python3 -B tests/slot_restart.py "$(SERVER)" "$(MODEL)"
 
 test-ring: build/paged-io.o
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -I. tests/test_paged_io.c $< -o build/test-ring
 	build/test-ring
 
-test-paged: paged
+test-tiering: paged
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -I. tests/test_tiering.c build/libcontext-paged.a -o build/test-tiering
+	build/test-tiering
+
+NVCC ?= nvcc
+test-cuda: paged
+	$(NVCC) -std=c++17 -I. paged/cuda.cu tests/cuda/test_tiering.cu build/libcontext-paged.a -o build/test-tiering-cuda
+	build/test-tiering-cuda
+
+test-paged: paged test-tiering
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -I. tests/test_paged.c -Lbuild -lcontext-paged -o build/test-paged
 	LD_LIBRARY_PATH=build build/test-paged
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -I. tests/test_paged_disk.c build/libcontext-paged.a -o build/test-paged-disk
@@ -97,6 +121,7 @@ install: build/libcontext.a build/libcontext.so
 .PHONY: install-paged install-tools
 install-paged: paged
 	install -Dm644 -t "$(DESTDIR)$(INCLUDEDIR)" context.h paged.h
+	install -Dm644 paged/cuda.h "$(DESTDIR)$(INCLUDEDIR)/paged/cuda.h"
 	install -Dm644 build/libcontext-paged.a "$(DESTDIR)$(LIBDIR)/libcontext-paged.a"
 	install -Dm755 build/libcontext-paged.so.1 "$(DESTDIR)$(LIBDIR)/libcontext-paged.so.1"
 	ln -sfn libcontext-paged.so.1 "$(DESTDIR)$(LIBDIR)/libcontext-paged.so"

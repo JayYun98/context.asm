@@ -1,4 +1,4 @@
-#include "internal.h"
+#include "device.h"
 
 _Static_assert(sizeof(cc_options) == 6 * 8 && sizeof(cc_metrics) == 34 * 8 &&
                sizeof(cc_catalog) == 12 * 8, "paged ABI 1");
@@ -105,6 +105,7 @@ void pc_drop(Store *s, Entry *e) {
 static void remove_entry(Store *s, unsigned slot) {
     Entry *e = s->entries[slot];
     if (!e) return;
+    pc_stale_entry(s, e);
     s->stats.references -= e->pages;
     s->stats.logical_bytes -= e->bytes;
     --s->stats.checkpoints;
@@ -205,10 +206,8 @@ void pc_clear(Store *s) {
 
 /* Select victims against prospective references. No committed page is
    released until the replacement catalog is durable. */
-static int plan_slots(Store *s, Entry *e, unsigned slot, Entry **plan) {
-    const uint64_t unit = s->options.page_bytes;
-    const uint64_t limit = (s->fd < 0 ? s->stats.ram_limit : s->stats.storage_limit) / unit;
-    if (e->distinct > limit) return -ENOSPC;
+static int plan_slots(Store *s, Entry *e, unsigned slot, Entry **plan, uint64_t limit) {
+    if (e && e->distinct > limit) return -ENOSPC;
     uint64_t unique = 0;
     for (unsigned i = 0; i < s->options.slots; ++i) {
         Entry *v = plan[i] = i == slot ? e : s->entries[i];
@@ -237,6 +236,35 @@ static int plan_slots(Store *s, Entry *e, unsigned slot, Entry **plan) {
     return 0;
 }
 
+int pc_rebudget(Store *s, uint64_t ram, uint64_t storage) {
+    if (s->imported && ram < s->imported->size) return -EBUSY;
+    uint64_t limit = (s->fd < 0 ? ram : storage) / s->options.page_bytes;
+    if (s->stats.unique_pages > limit) {
+        Entry *plan[CC_MAX_SLOTS];
+        int rc = plan_slots(s, NULL, CC_MAX_SLOTS, plan, limit);
+        if (rc) return rc;
+        if (s->fd >= 0) {
+            unsigned i = 0;
+            while (i < s->options.slots && !plan[i]) ++i;
+            if (i == s->options.slots) return -ENOSPC;
+            rc = pc_commit(s, plan, NULL);
+            if (rc) return rc;
+        }
+        pc_invalidate(s);
+        for (unsigned i = 0; i < s->options.slots; ++i) {
+            if (!s->entries[i] || plan[i]) continue;
+            ++s->stats.evictions;
+            remove_entry(s, i);
+        }
+        if (s->fd >= 0) s->stats.storage_bytes = s->stats.unique_pages * s->options.page_bytes;
+    }
+    if (ram < s->stats.ram_limit) pc_invalidate(s);
+    s->stats.storage_limit = storage;
+    s->stats.ram_limit = ram;
+    pc_trim(s);
+    return s->fault;
+}
+
 static int imported_matches(Store *s, const void *ids, uint64_t count) {
     return s->imported && s->imported->count == count && equal(s->imported->ids, ids, count * 4);
 }
@@ -244,7 +272,8 @@ static int imported_matches(Store *s, const void *ids, uint64_t count) {
 static int publish(Store *s, Entry *e) {
     Entry *plan[CC_MAX_SLOTS];
     unsigned slot = destination(s, tokens(e), e->count);
-    int rc = plan_slots(s, e, slot, plan);
+    uint64_t limit = s->fd < 0 ? s->stats.ram_limit : s->stats.storage_limit;
+    int rc = plan_slots(s, e, slot, plan, limit / s->options.page_bytes);
     if (!rc && s->fd >= 0) rc = pc_commit(s, plan, e);
     if (rc) {
         pc_drop(s, e);
@@ -285,6 +314,8 @@ static uint64_t save(Store *s, const Record *record, int persist) {
             return 0;
         }
         copy(tmp + 8, record, record->size);
+        Entry *shadow = pc_best(s, (const uint8_t *)record + sizeof(*record), record->count);
+        if (shadow && shadow->count == record->count) pc_stale_entry(s, shadow);
         pc_invalidate(s);
         clear_import(s);
         s->imported = (Record *)(tmp + 8);
@@ -455,6 +486,7 @@ static int contiguous(Store *s, Entry *e) {
 static Record *lookup(Store *s, const uint32_t *ids, uint64_t count, unsigned mode,
                       const void **borrowed) {
     ++s->stats.requests;
+    pc_progress(s, 0);
     Entry *e = pc_best(s, ids, count);
     if (mode == 3 && e && e->count != count) e = NULL;
     if (s->imported && s->imported->count <= count &&
@@ -572,6 +604,8 @@ PUBLIC cc_cache *cc_create_paged(const cc_options *opts, const uint8_t domain[32
     uint64_t disk = opts->storage_bytes / opts->page_bytes;
     if (disk > max_record * opts->slots) disk = max_record * opts->slots;
     s->stats.storage_limit = disk * opts->page_bytes;
+    s->ram_ceiling = s->stats.ram_limit;
+    s->storage_ceiling = s->stats.storage_limit;
     s->capacity = (disk > budget ? disk : budget) + max_record; /* prepare before evicting */
     s->buckets = 256;
     while (s->buckets < s->capacity && s->buckets < 1048576) s->buckets *= 2;

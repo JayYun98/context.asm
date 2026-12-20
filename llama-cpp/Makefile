@@ -20,13 +20,13 @@ engine:
 		-DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_TOOLS=OFF \
 		-DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_APP=OFF -DLLAMA_OPENSSL=OFF
 	cmake --build "$(LLAMA_BUILD)" --target llama -j $(JOBS)
-	$(MAKE) -C .. build/libcontext-paged.a build/ctx-peer
+	$(MAKE) -C .. paged build/ctx-peer
 
-$(OUT): Makefile main.cpp checkpoint.cpp checkpoint.hpp driver.cpp driver.hpp ../context.h ../paged.h ../build/libcontext-paged.a $(LIBS) $(LLAMA_SRC)/vendor/hash/sha256/sha256.c
+$(OUT): Makefile main.cpp session.cpp session.hpp checkpoint.cpp checkpoint.hpp driver.cpp driver.hpp ../context.h ../paged.h ../build/libcontext-paged.a $(LIBS) $(LLAMA_SRC)/vendor/hash/sha256/sha256.c
 	$(CC) -O2 -I$(LLAMA_SRC)/vendor/hash -c $(LLAMA_SRC)/vendor/hash/sha256/sha256.c -o ../build/sha256.o
 	$(CXX) -std=c++17 -Wall -Wextra -O2 $(INCLUDES) \
 		-DENGINE_HASH='"$(shell sha256sum $(LIBS) | cut -c1-64 | sha256sum | cut -c1-64)"' \
-		main.cpp checkpoint.cpp driver.cpp ../build/sha256.o $(LINK) -o $@
+		main.cpp checkpoint.cpp driver.cpp session.cpp ../build/sha256.o $(LINK) -o $@
 
 # Package a previously built driver with the exact libraries in ENGINE_HASH.
 # Never overwrite a runtime that another process may still be using.

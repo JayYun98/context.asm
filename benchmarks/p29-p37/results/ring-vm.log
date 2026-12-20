@@ -1,0 +1,7 @@
+PASS pending poll, busy, poll completion, deferred short-read error
+PASS kernel error, reuse, 1..16 disjoint positioned reads, queue wrap
+PASS EOF and short read drain the rest of the batch
+PASS reuse after error and close with outstanding reads
+
+P23 guest wait status 0
+[    3.441653] reboot: Power down

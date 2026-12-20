@@ -15,10 +15,14 @@ User scope: implement named sessions through demand-paged GGUF. Local real gener
 ## Workstreams
 
 - [x] Pin baseline, inspect existing CLI, ABI, adapter, tests, CUDA and local engine assets.
-- [ ] Independent: GPU queues and policy (paged subsystem); GGUF range loader (ds41). Main owner: session/transport, engine adapter, UI, integration, bill and results.
-- [ ] Split mutable state: separate paths per workstream. Single publisher per local session store. No change to CTXASM01.
-- [ ] Verify each system independently then through real generation and failure/restart. Store current committed generation separately from uncommitted page data.
+- [x] Implement separate GPU queue and policy, range loader and session paths.
+- [x] Serialize publication per session store. Keep CTXASM01 stable.
+- [x] Check generation, crash recovery, transfer and restart. Keep the last committed head visible until publication.
 
 ## Decision rule
 
 Hypothesis: resuming a deterministic generation in the same execution profile preserves every ID with less remaining engine work than generating from the start. Fail on missing IDs, missing real restoration, incompatible state acceptance or undisclosed output replay. Compare an uninterrupted invocation to a prefix stopped and a fresh process resumed. Record all IDs, wall time, model load, save/load and timed continuation separately; compare matched generation lengths and time to next ID across alternating trials. Include a previously unseen stop position. No throughput inference across different engines or hardware. GPU scope is real DMA/controller verification and inference if practicable. Do not extrapolate large-model throughput from small fixtures.
+
+## Result
+
+[Measured results and reproduction](REPORT.md). All local continuation IDs matched. The second worker skips prefill, but the total time of both workers exceeded an uninterrupted generation in all six short profiles. The GPU replay covered a fixed input with a restricted digest index. No test here establishes generative equivalence across different engines or hardware.

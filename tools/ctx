@@ -45,6 +45,8 @@ def parser():
     monitor.add_argument("--once", action="store_true", help="print one snapshot and exit")
     monitor.add_argument("--json", action="store_true", help="print one raw snapshot")
     monitor.add_argument("--interval", type=float, default=0.5, help="refresh interval in seconds")
+    import ctx_session
+    ctx_session.add(commands)
     return root
 
 
@@ -73,6 +75,9 @@ def report(result):
 def main():
     args = parser().parse_args()
     try:
+        if getattr(args, "session_command", False):
+            import ctx_session
+            return ctx_session.dispatch(args)
         if args.command in ("certify", "check"):
             from ctx_cert import certify, verify
             if args.command == "check":

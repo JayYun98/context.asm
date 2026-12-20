@@ -13,7 +13,49 @@ The engine owns the tensor layout. One checkpoint might hold attention keys and 
 
 Both libraries link without libc. The page store adds freestanding C11 and Linux headers at build time. [Python and Rust clients](docs/paged.md#create-a-branch) use the same native store.
 
-## Resume a real prompt
+## Stop a generation and resume it
+
+[Build the CPU adapter and download Stories15M](llama-cpp/README.md#build). Start in the project root with a new directory. These commands run the model in **two different processes**. The second reads the saved state and samples 75 more tokens.
+
+```sh
+export CTX_SESSIONS="$PWD/build/story-sessions"
+tools/ctx run build/stories.gguf --session story --prompt 'Once upon a time,' \
+  --seed 321 --temperature 0.95 --repeat 1.08 --tokens 53
+tools/ctx snapshot story before
+tools/ctx resume story --model build/stories.gguf --tokens 75
+tools/ctx sessions --once
+```
+
+```text
+context.asm   Sessions    2
+
+   Name                                   State      Tokens    MiB    Head
+>  before                                 snapshot       53    0.4    ab25b2a1
+   story                                  paused        128    0.9    fa0fd513
+```
+
+Use `tools/ctx sessions` in a second terminal. Press `p` to pause after a token, `s` for a snapshot of the last save or `b` to branch. Each name points to a durable checkpoint. A branch shares pages until it changes. For a long job, add `--every 64` to keep a recovery point if the process dies.
+
+[Session CLI and Python SDK](docs/sessions.md) · [Move to another host](docs/sessions.md#move-a-session) · [Save a llama-server slot](docs/sessions.md#save-a-llama-server-slot) · [Mac and Docker](llama-cpp/README.md#reuse-a-build-with-docker)
+
+### Does resuming change the output?
+
+We compared all 128 token IDs with uninterrupted runs. We stopped at 53, exited and restored in a new process. **3,840/3,840 IDs matched** across 30 trials, including all 2,250 IDs after restart. A separate Stories15M run stopped at 3,217 and matched all 4,096 IDs, including the remaining 879.
+
+Both speed columns measure the same 74 intervals between IDs 54 and 128. The last column includes starting the worker, hashing and loading the GGUF, reading the checkpoint and generating the first new ID. Values are medians of five trials on an Apple M5 Pro running Linux x86-64 in Docker, one CPU thread.
+
+| Model | Sampler | Continuous tok/s | Resumed tok/s | Restart to next ID |
+|---|---|---:|---:|---:|
+| Stories15M Q8_0 | Greedy | 520.54 | 515.30 | 178 ms |
+| Stories15M Q8_0 | Seed 321 | 503.28 | 492.05 | 183 ms |
+| Mamba 130M F16 | Greedy | 93.44 | 96.47 | 1,034 ms |
+| Mamba 130M F16 | Seed 321 | 91.33 | 90.45 | 1,062 ms |
+| Qwen3.5 0.8B Q4_K_M | Greedy | 12.45 | 12.37 | 2,226 ms |
+| Qwen3.5 0.8B Q4_K_M | Seed 321 | 13.32 | 13.77 | 2,174 ms |
+
+A fresh process takes time to load the model. In the seeded Qwen run, the median state restore took 6.22 ms, but the next ID arrived after 2.17 s. The split run took 14.73 s overall versus 12.78 s uninterrupted. [Timing ranges, page writes and raw IDs](benchmarks/p29-p37/REPORT.md) explain the tradeoff. Run `make test-session-report` to check the results offline.
+
+## Reuse a prompt
 
 [Build the llama.cpp adapter and fetch Stories15M](llama-cpp/README.md#build). On a Mac, you can [run a packaged build in Docker](llama-cpp/README.md#reuse-a-build-with-docker). Start with an empty cache directory. These four lines switch from conversation A to B, return to A, then repeat A.
 
@@ -120,6 +162,8 @@ Run `make` to build the core. Link `build/libcontext.a` or use `build/libcontext
 3. Call `cc_borrow` to read a validated view or `cc_match` to copy the state. Check the engine payload and resume at `hit.tokens`. On a miss, process the full prompt.
 4. At a reusable boundary, call `cc_capture` to serialize into scratch or `cc_put` to store existing bytes. For file writes, check `cc_status` after admission.
 
+For GPU mirrors, [queue page transfers](docs/tiering.md) with `cc_transfer_submit`. Reap each ticket before resizing the CUDA allocation. Set live RAM, device and file budgets with `cc_tier_limits`. An engine can compare restore and recompute costs before prefetching a checkpoint.
+
 See the [C example and cache reference](docs/cache.md) for memory limits, file reads, and peer transfers.
 
 ### Reuse Qwen4 prompts with llm.asm
@@ -139,7 +183,9 @@ For your own client, use [the binary pipe interface](llm-asm/README.md) with `--
 
 ### Run a model larger than VRAM
 
-The [experimental DeepSeek 4.1 driver](ds41/README.md) adds SSD expert paging and persistent prefix checkpoints. In a [short RTX 4090 diagnostic](benchmarks/4090-ds41/diagnostic-2026-12-20/README.md), context.asm, Project Maya and llama.cpp generated the same four IDs. A fresh process reproduced them after a file → RAM → CUDA round trip. The diagnostic fetched only the weight ranges needed for those inputs. The [full 192-ID comparison](benchmarks/4090-ds41/REPORT.md) is still pending.
+The [DeepSeek 4.1 driver](ds41/README.md) can fetch verified GGUF ranges on demand. On an RTX 4090, we staged 22.43 GB of DeepSeek-V4.1-Flash-1214 UD-Q2_K_XL and fetched another 0.99 GB during inference. Eight offline requests and two prefix checkpoint runs reproduced the online result, `[20, 201, 20, 13]`. The seven warm offline requests had a median of **1.68 tok/s** over just three intervals each. The host exposed two usable CPUs. [Read the limited replay and CUDA results](benchmarks/p29-p37/REPORT.md#rtx-4090).
+
+An [earlier diagnostic](benchmarks/4090-ds41/diagnostic-2026-12-20/README.md) compared context.asm, Project Maya and llama.cpp on another host. The [full 192-ID comparison](benchmarks/4090-ds41/REPORT.md) still needs the complete verified model.
 
 Use `context-q4` for Qwen4 Ultra. It keeps a copy of every expert in pinned host RAM and places frequently used experts in VRAM. As the active KV cache grows, it can borrow GPU memory from the expert pool.
 
@@ -189,6 +235,9 @@ python3 benchmarks/4090-p8/summarize.py
 | `make test-report` | Recompute the CPU tables, verify every replay group, and check the stored pressure trace offline |
 | `make integration-paged` | Pinned llm.asm build, mock GPU and v1 migration |
 | `make test-abi` | C11 consumer, ELF dependencies, v1 symbols and a saved record from `d82ed06` |
+| `make test-sessions MODEL=build/stories.gguf` | Real session handoff, terminal controls, Ctrl+C, crash recovery and grammar replay with a built adapter |
+| `make test-slots MODEL=build/stories.gguf SERVER=/path/to/llama-server` | Kill and restart the server. Check exact slot reuse and 48 IDs |
+| `make test-cuda` | Pinned staging buffers, async transfers, pressure and reallocation on a visible NVIDIA GPU |
 | `make -C llama-cpp test MODEL=../build/stories.gguf` | CPU generation, prefix validation, process restart, suffix reuse, rejected state and TCP migration |
 | `python3 benchmarks/cpu-v1/summarize.py` | Recheck saved token IDs and TTFT without an engine or model |
 | `make integration` | The [llm.asm adapter](llm-asm/README.md) after installation, with simulated GPU transfers |

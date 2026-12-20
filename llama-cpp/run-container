@@ -5,10 +5,17 @@ set -eu
 if [ "$#" -lt 2 ]; then
     echo 'usage: CTX_IMAGE=IMAGE run-container MODEL.gguf CACHE_DIR|- [driver options]' >&2
     echo '       CTX_IMAGE=IMAGE run-container --inspect|--verify|--estimate CACHE_DIR [options]' >&2
+    echo '       CTX_IMAGE=IMAGE run-container --session MODEL.gguf|- STORE COMMAND [options]' >&2
     exit 2
 fi
 : "${CTX_IMAGE:?set CTX_IMAGE to an existing local image}"
 runtime=$(CDPATH= cd -P -- "$(dirname -- "$0")" && pwd)
+mode=prompt
+if [ "$1" = --session ]; then
+    shift
+    [ "$#" -ge 3 ] || { echo 'expected MODEL|- STORE COMMAND' >&2; exit 2; }
+    mode=session
+fi
 model=$1
 cache=$2
 shift 2
@@ -20,10 +27,29 @@ esac
 launch='
     sha256sum --check --strict --quiet SHA256SUMS >&2
     export LD_LIBRARY_PATH=/opt/ctx
+    export CONTEXT_ASM_LIB=/opt/ctx/libcontext-paged.so.1 CTX_LLAMA=/opt/ctx/ctx-llama
+    export CTX_SESSIONS=/checkpoints
     exec "$@"
 '
-case $model in
-    --inspect|--verify|--estimate)
+case "$mode:$model" in
+    session:*)
+        [ "$cache" != - ] || { echo 'expected a session directory' >&2; exit 2; }
+        mkdir -p -m 700 "$cache"
+        cmd=$1
+        shift
+        case $cmd in
+            run) set -- run /model.gguf "$@" ;;
+            resume) set -- resume --model /model.gguf "$@" ;;
+            *) set -- "$cmd" "$@" ;;
+        esac
+        set -- --mount "type=bind,src=$cache,dst=/checkpoints" "$CTX_IMAGE" -ec "$launch" ctx python3 -B tools/ctx "$@"
+        if [ "$model" != - ]; then
+            case $model in /*) ;; *) model=$PWD/$model ;; esac
+            [ -f "$model" ] || { echo "missing model: $model" >&2; exit 2; }
+            set -- --mount "type=bind,src=$model,dst=/model.gguf,readonly" "$@"
+        fi
+        ;;
+    prompt:--inspect|prompt:--verify|prompt:--estimate)
         [ "$cache" != - ] || { echo 'expected an offline store' >&2; exit 2; }
         set -- --mount "type=bind,src=$cache,dst=/checkpoints,readonly" \
             "$CTX_IMAGE" -ec "$launch" ctx python3 -B tools/ctx "${model#--}" /checkpoints "$@"

@@ -10,6 +10,7 @@ typedef struct Page Page;
 typedef struct Entry Entry;
 typedef struct Pending Pending;
 typedef struct Device Device;
+typedef struct Transfer Transfer;
 typedef struct __attribute__((packed, may_alias)) {
     uint8_t magic[8];
     uint64_t size, count, bytes;
@@ -44,6 +45,7 @@ struct Page {
     unsigned resident, stored;
     Page *cooler, *hotter;
     uint32_t device_slot, hits;
+    Transfer *transfer;
 };
 
 struct Entry {
@@ -72,6 +74,8 @@ struct Store {
     Pending *pending;
     pc_ring *ring;
     Device *device;
+    uint64_t ram_ceiling, storage_ceiling, next_ticket;
+    cc_tier_costs costs;
 };
 
 _Static_assert(offsetof(Store, options) == 32, "NASM backend header");
@@ -110,6 +114,7 @@ int pc_reference(Store *, Entry *, uint64_t, uint64_t, uint64_t);
 void pc_clear(Store *);
 void pc_touch(Store *, Page *);
 void pc_trim(Store *);
+int pc_rebudget(Store *, uint64_t ram, uint64_t storage);
 int pc_load(Store *, Page *);
 int pc_read_page(Store *, Page *, void *);
 int pc_commit(Store *, Entry **, Entry *);
@@ -118,6 +123,8 @@ void pc_detach(Store *);
 void pc_reclaim(Store *, Page *);
 void pc_forget_device(Store *, Page *);
 void pc_close_device(Store *);
+void pc_stale_entry(Store *, Entry *);
+void pc_drain(Store *);
 int pc_device_read(Store *, Page *, void *dst);
 void pc_promote(Store *, Entry *, const uint8_t *state);
 

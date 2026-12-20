@@ -14,6 +14,8 @@ make -C llama-cpp
 
 Override `LLAMA_SRC`, `LLAMA_BUILD` or `JOBS` on the make command if needed. Paths are relative to `llama-cpp/`. The driver links the static cache core and loads the llama.cpp shared libraries from the build directory. Keep that build together. The SHA-256 and JSON code come from the pinned engine's vendor directory.
 
+To pause after generating tokens, use [named sessions](../docs/sessions.md). The prompt driver below caches the input before sampling.
+
 ## Try A → B → A
 
 ```sh
@@ -50,6 +52,17 @@ tools/ctx top build/example --once
 ```
 
 Run it twice with the same cache directory. Each invocation starts a new process, so the second reports `file`. Use `-` for the cache directory and omit `--paged --stats` to run a control. The launcher checks the executable and library hashes before inference. It disables networking, never pulls an image and mounts the model and runtime read-only. Only the chosen inference cache directory is mounted for writes. Keep it separate from the runtime and weights. Docker mount paths here cannot contain commas.
+
+With Python 3.9+ in the image, use `--session MODEL STORE COMMAND` for named checkpoints. Each command starts a new container. Supply `-` instead of the model for commands that only read or change the store.
+
+```sh
+run=build/ctx-runtime/run-container
+"$run" --session build/stories.gguf build/stories run --session story --prompt 'Once upon a time,' \
+  --seed 321 --temperature 0.95 --repeat 1.08 --tokens 53
+"$run" --session - build/stories snapshot story before
+"$run" --session build/stories.gguf build/stories resume story --tokens 75
+"$run" --session - build/stories sessions --once
+```
 
 For a store that is no longer in use, these commands mount only the runtime and cache, both read-only. They require Python 3.9 or newer in the same image:
 

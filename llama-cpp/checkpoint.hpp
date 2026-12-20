@@ -19,6 +19,7 @@ struct resume {
 // Require an exclusively owned, single-sequence causal decoder. Check this
 // before splitting prefill; noncausal attention needs the entire prompt.
 bool supported(llama_context *ctx);
+bool at_boundary(llama_context *ctx, uint64_t count);
 
 // Clears the entire context, then restores at most count - 1 prompt tokens.
 // Process ids[result.tokens:count] to obtain fresh logits on every path.

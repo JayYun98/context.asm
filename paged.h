@@ -58,6 +58,50 @@ typedef struct {
 /* Set NULL to forget the mirror before releasing the device buffer. */
 int64_t cc_set_device(cc_cache *, const cc_device *);
 
+/* Optional queued mirror, mutually exclusive with cc_device. The adapter
+   owns depth pinned pages starting at staging, and capacity device bytes.
+   start queues a copy on lane i using staging + i * page_bytes. On error
+   nothing may still touch either buffer. fence returns -EAGAIN only for a
+   pending poll; all other results (including errors) must retire the lane.
+   Both callbacks return zero on success. No reentry. See docs/tiering.md. */
+enum { CC_UPLOAD = 1, CC_DOWNLOAD = 2 };
+typedef struct {
+    void *user;
+    void *staging;
+    uint64_t page_bytes, capacity, depth, promote_after;
+    int64_t (*start)(void *user, uint64_t lane, uint64_t op, uint64_t offset, uint64_t bytes);
+    int64_t (*fence)(void *user, uint64_t lane, uint64_t wait);
+} cc_async_device;
+
+int64_t cc_set_async_device(cc_cache *, const cc_async_device *);
+typedef uint64_t cc_ticket;
+/* Exact key, zero-based page. On success, reap the ticket once, even after
+   cancel. A download copies verified bytes to optional out at completion.
+   Returns bytes, -EAGAIN on poll, or a terminal negative errno. */
+int64_t cc_transfer_submit(cc_cache *, cc_span, uint64_t page, uint64_t op, cc_ticket *);
+int64_t cc_transfer_cancel(cc_cache *, cc_ticket);
+int64_t cc_transfer_complete(cc_cache *, cc_ticket, uint64_t wait, void *out, uint64_t capacity);
+/* Reap automatic promotions and prefetches only. Returns remaining count. */
+int64_t cc_tier_progress(cc_cache *, uint64_t wait);
+
+/* Live payload limits, rounded down to pages. UINT64_MAX restores the
+   corresponding configured ceiling. May evict committed checkpoints. */
+int64_t cc_tier_limits(cc_cache *, uint64_t ram, uint64_t device, uint64_t storage);
+
+/* Cost per distinct page and per input token, all in the same units. */
+typedef struct {
+    uint64_t ram, device, file, token;
+} cc_tier_costs;
+typedef struct {
+    uint64_t ram_pages, device_pages, file_pages, restore, recompute;
+} cc_tier_estimate;
+enum { CC_RECOMPUTE = 0, CC_RESTORE = 1 };
+int64_t cc_tier_set_costs(cc_cache *, const cc_tier_costs *); /* NULL resets */
+int64_t cc_tier_plan(cc_cache *, cc_span, cc_tier_estimate *);
+enum { CC_PREFETCH_FILE = 1, CC_PREFETCH_HINT = 2, CC_PREFETCH_DEVICE = 3 };
+int64_t cc_tier_prefetch(cc_cache *, cc_span);
+int64_t cc_tier_borrow_exact(cc_cache *, cc_span, const void **payload, uint64_t *bytes);
+
 typedef struct {
     uint64_t checkpoints, logical_bytes, references, unique_pages;
     uint64_t ram_bytes, storage_bytes, device_bytes;

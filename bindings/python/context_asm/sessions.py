@@ -12,7 +12,7 @@ import struct
 import tempfile
 import time
 
-from . import Cache, Config
+from . import Cache, Config, alignment
 
 PAGE = 16384
 LIMIT = 256 << 20
@@ -24,6 +24,10 @@ _DOMAIN = hashlib.sha256(b"context.asm/named-heads/v1").digest()
 _TRAILER = struct.Struct("<I8s")
 _MAGIC = b"CTXSES01"
 MAX_META = 1 << 20
+
+
+class Busy(ValueError):
+    pass
 
 
 def _name(value):
@@ -135,18 +139,24 @@ class Sessions:
     def _publish(self, heads):
         _write(self.index, _json({"heads": heads, "sha256": digest(_json(heads))}))
 
-
     def _marker(self, name, kind):
         return self.root / (_name(name) + "." + kind)
 
     @contextmanager
     def writer(self, name):
         """Hold while running the engine. Locks disappear on process death."""
+        fd = os.open(self._marker(name, "lease"), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         try:
-            with _locked(self._marker(name, "lease"), fcntl.LOCK_EX | fcntl.LOCK_NB):
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as e:
+                raise Busy(f"{name} is busy") from e
+            try:
                 yield
-        except BlockingIOError as e:
-            raise ValueError(f"{name} is busy") from e
+            finally:
+                self._marker(name, "live").unlink(missing_ok=True)
+        finally:
+            os.close(fd)
 
     def running(self, name):
         if not self._marker(name, "lease").exists():
@@ -159,7 +169,12 @@ class Sessions:
 
     def start(self, name):
         self._marker(name, "stop").unlink(missing_ok=True)
+        _write(self._marker(name, "run"), os.urandom(16).hex().encode())
         self.progress(name, 0)
+
+    def seal(self, name, sha):
+        epoch = self._marker(name, "run").read_text()
+        _write(self._marker(name, "sealed"), (epoch + ":" + sha).encode())
 
     def progress(self, name, tokens):
         self._marker(name, "live").write_text(str(tokens))
@@ -193,11 +208,14 @@ class Sessions:
         return ref
 
     @staticmethod
-    def _blob(db, ref):
+    def _blob(db, ref, *, packed=False):
         hit = db.match([ref["key"]], exact=True)
-        if not hit or digest(hit.payload) != ref["sha256"]:
+        if not hit:
+            raise ValueError("session data missing")
+        logical = alignment.unpack(hit.payload, PAGE)
+        if digest(logical) != ref["sha256"]:
             raise ValueError("session data missing or damaged")
-        return hit.payload
+        return hit.payload if packed else logical
 
     def read(self, name):
         with _locked(self.lock, fcntl.LOCK_SH):
@@ -214,6 +232,8 @@ class Sessions:
             prev = heads.get(name)
             if prev and (not replace or prev["snapshot"]):
                 raise ValueError(f"name already exists or is read-only: {name}")
+            if prev and (prev["kind"] != item.meta["kind"] or prev["profile"] != item.meta["profile"]):
+                raise ValueError("cannot replace an incompatible session")
             if not prev and len(heads) >= MAX_NAMES:
                 raise ValueError("session store full")
             parent = self._get(heads, base) if base else prev
@@ -221,12 +241,14 @@ class Sessions:
             key = next(k for k in range(1, MAX_NAMES + 2) if k not in used)
             with Cache(_DOMAIN, self.data, _OPTIONS) as db:
                 if parent:
-                    old = self._blob(db, parent)
-                    edits = [(i, blob[i:i + PAGE]) for i in range(0, len(blob), PAGE)
-                             if old[i:i + PAGE] != blob[i:i + PAGE]]
-                    db.fork([parent["key"]], [key], len(blob), edits)
+                    old = self._blob(db, parent, packed=True)
+                    stored = alignment.pack(old, blob, PAGE, LIMIT - 84)
+                    edits = [(i, stored[i:i + PAGE]) for i in range(0, len(stored), PAGE)
+                             if old[i:i + PAGE] != stored[i:i + PAGE]]
+                    db.fork([parent["key"]], [key], len(stored), edits)
                     dirty = len(edits)
                 else:
+                    stored = blob
                     db.put([key], blob)
                     dirty = (len(blob) + PAGE - 1) // PAGE
                 metrics = db.metrics()
@@ -234,12 +256,13 @@ class Sessions:
                     raise RuntimeError("unexpected native eviction")
             ref = {"key": key, "sha256": digest(blob), "snapshot": False,
                    "kind": item.meta["kind"], "profile": item.meta["profile"],
-                   "tokens": len(item.meta.get("generated", [])), "bytes": len(blob),
+                   "tokens": item.meta.get("tokens", len(item.meta.get("generated", []))),
+                   "bytes": len(blob),
                    "updated_ns": time.time_ns()}
             heads[name] = ref
             self._publish(heads)
             return {**ref, "dirty_pages": dirty, "written_bytes": metrics["written_bytes"],
-                    "pages": (len(blob) + PAGE - 1) // PAGE}
+                    "packed_bytes": len(stored), "pages": (len(stored) + PAGE - 1) // PAGE}
 
     def save(self, name, item, *, replace=False):
         with self.writer(name):
@@ -251,7 +274,8 @@ class Sessions:
             origin = self._get(heads, source)
             if replace:
                 dest = self._get(heads, target)
-                if dest["snapshot"] or not origin["snapshot"] or dest["profile"] != origin["profile"]:
+                if (dest["snapshot"] or not origin["snapshot"] or dest["kind"] != origin["kind"]
+                        or dest["profile"] != origin["profile"]):
                     raise ValueError("rollback needs a compatible snapshot and a writable session")
             elif target in heads or len(heads) >= MAX_NAMES:
                 raise ValueError("name already exists or session store full")
@@ -263,6 +287,19 @@ class Sessions:
 
     def snapshot(self, name, tag):
         return self._alias(name, tag, True, False)
+
+    def checkout(self, name):
+        with _locked(self.lock, fcntl.LOCK_EX):
+            ref = self._get(self._read(), name)
+            if ref["snapshot"] or ref["kind"] != "decode":
+                raise ValueError("check out a writable decoder session")
+            _write(self.root / "current", name.encode())
+
+    def selected(self):
+        try:
+            return _name((self.root / "current").read_text())
+        except FileNotFoundError:
+            raise ValueError("specify a session or use checkout") from None
 
     def branch(self, source, name):
         return self._alias(source, name, False, False)
@@ -280,7 +317,10 @@ class Sessions:
             self._get(heads, name)
             del heads[name]
             self._publish(heads)
-            for suffix in ("live", "stop"):
+            current = self.root / "current"
+            if current.exists() and current.read_text() == name:
+                current.unlink()
+            for suffix in ("live", "stop", "run", "sealed"):
                 self._marker(name, suffix).unlink(missing_ok=True)
 
     def diff(self, source, target):
