@@ -1,5 +1,7 @@
 # Native builds, packaged workers and local toolchains
 build/
+/out/
+cmake-build-*/
 /bindings/rust/target/
 /bindings/rust/Cargo.lock
 *.o
@@ -19,6 +21,7 @@ __pycache__/
 /weights/
 /checkpoints/
 *.gguf
+*.gguf.ok
 *.safetensors
 *.strata
 *.part
@@ -33,11 +36,14 @@ context.domain
 ctx.pages
 ctx.index
 .ctx.index.next
+ctx-*.bin
 *.stats.json
 .ctx.stats.*
 # Named session stores can live anywhere via --store.
 heads.json
 catalog.lock
+current
+!current/
 .new-????????
 *.lease
 *.live
@@ -69,6 +75,9 @@ results/
 /benchmarks/qwen4-baseline/*prompts.txt
 
 # Machine-local files
+core
+!core/
+core.[0-9]*
 /llm-asm/.inspect/
 /WORK.md
 .env

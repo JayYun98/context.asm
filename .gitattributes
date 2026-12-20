@@ -1,0 +1,3 @@
+# Linux entry points, patch files and pinned manifests require LF on checkout.
+* text=auto eol=lf
+*.png binary
