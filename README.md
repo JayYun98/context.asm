@@ -139,7 +139,7 @@ For your own client, use [the binary pipe interface](llm-asm/README.md) with `--
 
 ### Run a model larger than VRAM
 
-The [experimental DeepSeek 4.1 driver](ds41/README.md) adds SSD expert paging and persistent prefix checkpoints. The [1214 verification record](benchmarks/4090-ds41/REPORT.md) covers builds and I/O tests. Full-model speed and token parity are still unmeasured.
+The [experimental DeepSeek 4.1 driver](ds41/README.md) adds SSD expert paging and persistent prefix checkpoints. In a [short RTX 4090 diagnostic](benchmarks/4090-ds41/diagnostic-2026-12-20/README.md), context.asm, Project Maya and llama.cpp generated the same four IDs. A fresh process reproduced them after a file → RAM → CUDA round trip. The diagnostic fetched only the weight ranges needed for those inputs. The [full 192-ID comparison](benchmarks/4090-ds41/REPORT.md) is still pending.
 
 Use `context-q4` for Qwen4 Ultra. It keeps a copy of every expert in pinned host RAM and places frequently used experts in VRAM. As the active KV cache grows, it can borrow GPU memory from the expert pool.
 

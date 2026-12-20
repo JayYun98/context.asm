@@ -3,6 +3,12 @@
 Record **unsupported** for this comparison. Neither Strata version can
 generate from these seven shards. There is no Strata throughput or parity result.
 
+The [December 20 diagnostic](diagnostic-2026-12-20/checks.log) found an earlier
+blocker with the original 1214 tensor metadata. Both the stock CUDA executable
+and the Q5_K backport rejected layer 0's IQ2_XS gate/up and MXFP4 down
+combination before serving. The isolated stock Engram check below separately
+rejected Q5_K. The mixed expert error is not a Q5_K test result.
+
 ## Reproduce the loader refusal
 
 From the context.asm root, set `MODEL` to the directory containing the seven

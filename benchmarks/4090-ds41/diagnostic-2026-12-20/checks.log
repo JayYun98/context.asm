@@ -1,0 +1,92 @@
+[bins.sha]
+3a8b82e7826e9d4348107c41baa61679c3448e05fc29d1aee18b4e7db8e82243  ctx/context-ds41
+b0db3eedd08f31ef6d03fa2eb9b41f59ffd590583ecb057097155f4de339a5ab  diagnostic/context-ds41
+
+[llama.sha]
+703ac295e7ecc8cd4a9f3d2e9b8cb67dcfb878ee11a02f795234fb3636922f74  llbuild/llama-ds41
+
+[maya.sha]
+2c7b5401241d21372eb8db370c5f0a1580739585ba3184a7c8e51948d0918892  stock/maya-ds4
+
+[strata.sha]
+53497adcd429249880369e4ad354618ac0a986ac257772d3ee42d4a17a00535e  s5/strata-dsv41
+a95d8eb8f3a3e673b3f8f5ee060907e4494d3c207c6de86a718f31f40bc373db  s0/strata-dsv41
+
+[rehash.log]
+headers=7 sha256 checked; ranges= 4273 bytes= 23450337260 journal= 73f0899be72a59d461aade64c8bf16f1f85c95509dd94b3e9034bd85e79ca02f
+
+[gpu-replay.log]
+file -> RAM -> CUDA: 42 uploads (2733071 B), 42 downloads (2733071 B), 2733167 byte v1 record equal
+
+[replayed.sha]
+98ea112d8a0f56b121aee3bbf04bc1e9f753bb16a9fa773488d929e664a2c2e2  cache/ctx-00000005
+98ea112d8a0f56b121aee3bbf04bc1e9f753bb16a9fa773488d929e664a2c2e2  returned/ctx-00000005
+
+[paged.log]
+paged: sharing, pressure, COW fork and v1 export OK
+paged disk: 4-page cold fork read 1/wrote 1, restart, budgets, lock, rollback and corruption OK
+async mode=0 ring=0 worker=21 ring_error=-1
+async mode=1 ring=0 worker=21 ring_error=0
+paged device: LRU, repeated pages, short tail, damaged reads, failed copies and file fallback OK
+publication: 6 process deaths, 6 I/O failures, old/new recovery and next commit OK
+
+[cuda.log]
+CUDA paged device: LRU, repeated pages, short tail, damaged reads, failed copies and file fallback OK
+
+[unit.log]
+PASS: NASM row, unaligned offset, padding, short read, bad descriptor
+SKIP io_uring: only the native fallback can run here
+ds4_store_test: files in . (O_DIRECT opened)
+  reads (direct handles): 840072 bytes, 840072 of them unbuffered
+  reads (buffered only): 840072 bytes, 0 of them unbuffered
+ds4_store_test: ALL OK
+
+[llama.log]
+ABORT: missing original bytes: 1 3905582240 3409920
+
+[llamawarm.log]
+probe: tokens=5 rows=240
+probe: verified 3600 matrix reads
+probe: tokens=1 rows=48
+probe: verified 720 matrix reads
+probe: tokens=1 rows=48
+probe: verified 720 matrix reads
+probe: tokens=1 rows=48
+probe: verified 720 matrix reads
+
+[replaywarm.log]
+context-ds41 RAM=150000000000 prefix=0 rows=268435456 experts=149731564544 context=4096
+ds4: CUDA0 layers [0, 39] + head: weights 7.77 GB, experts 0.00 GB (0 of 15360 in VRAM), caches 0.01 GB, 12788 MiB free
+tier ring=0 native=3414 native_rows=384 fallback=0 errno=1 bytes=14296596480 prefetch=0 slots=12015 held=1138 hits=573 misses=1138 evicted=0 failed=0 wait_ms=2844.87 cpu=1920 experts=1920 skipped=0 rows=384 row_hits=0 row_reads=384 swap_out=0 lent_back=0 ahead_used=0 cpu_ms=3500.74
+
+[follow.log]
+altered last byte of isolated copy a7839fba0951f12438a5d16234eda7325c87f08fb3d6a42bdb9d0e8652c8e8c8
+
+[hot.log]
+saved tokens=4 bytes=2733071
+restore tier=1 tokens=4 bytes=2733071
+
+[restart.log]
+restore tier=2 tokens=4 bytes=2733071
+
+[hotfault.log]
+saved tokens=4 bytes=2733071
+restore tier=1 tokens=4 bytes=2733071
+
+[restartfix.log]
+restore tier=2 tokens=4 bytes=2733071
+
+[extension.log]
+saved tokens=4 bytes=2733071
+restore tier=1 tokens=4 bytes=2733071
+saved tokens=5 bytes=2733443
+restore tier=1 tokens=4 bytes=2733071
+
+[original.log]
+maya-ds4: layers.0.ffn.experts.: gate / up / down of types IQ2_XS / IQ2_XS / MXFP4 (gate and up must match; MXFP4 does not mix with the others)
+
+[strata.log]
+maya-ds4: layers.0.ffn.experts.: gate / up / down of types IQ2_XS / IQ2_XS / MXFP4 (gate and up must match; MXFP4 does not mix with the others)
+
+[strata-loader.log]
+ds4: Engram layer 1: engram.embed.weight type Q5_K is not one the Engram reader handles (MXFP8, Q6_K, IQ4_NL)
