@@ -29,9 +29,15 @@ def headings(markdown):
 
 
 def main():
-    ignored = files("--cached", "--ignored", "--exclude-per-directory=.gitignore")
+    try:
+        tracked = files() - files("--deleted")
+        ignored = files("--cached", "--ignored", "--exclude-per-directory=.gitignore")
+    except (FileNotFoundError, subprocess.CalledProcessError):
+        sys.exit("Run check-repo in a Git checkout of context.asm with Git installed.")
+    if not {"README.md", ".gitignore"} <= tracked:
+        sys.exit("Run check-repo in a Git checkout with README.md and .gitignore tracked.")
     errors = [f"Tracked file matches .gitignore: {name}" for name in sorted(ignored)]
-    tracked = files() - files("--deleted") - ignored
+    tracked -= ignored
     directories = {str(p) for name in tracked for p in Path(name).parents}
     docs = {}
     for name in sorted(tracked):

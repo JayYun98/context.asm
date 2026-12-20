@@ -12,35 +12,51 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .ruff_cache/
+.cache/
 
 # Model weights, cache domains and private inference state
 /models/
 /weights/
+/checkpoints/
 *.gguf
-*.gguf.part
 *.safetensors
+*.strata
+*.part
+*.aria2
+strata.tgz
+engine.tgz
 context.domain
 .ctx-sessions/
+.ctx-migrate-*/
 # The v1 writer renames .tx-<8 hex digits> to ctx-<8 hex digits>.
 [.c]tx-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]
 ctx.pages
 ctx.index
 .ctx.index.next
-ctx.stats.json
+*.stats.json
 .ctx.stats.*
+# Named session stores can live anywhere via --store.
 heads.json
 catalog.lock
+.new-????????
+*.lease
+*.live
+*.run
+*.sealed
+*.stop
 
 # Benchmark output. The restricted DeepSeek manifest is a pinned input.
 results/
 /runs/
 /artifacts/
+/logs/
 *.log
+*.jsonl
+*.jsonl.gz
 /benchmarks/**/*.csv
 /benchmarks/**/*.tsv
 /benchmarks/**/*.json
 !/benchmarks/deepseek/1214-replay.json
-/benchmarks/**/*.jsonl
 /benchmarks/**/*.gz
 /benchmarks/**/*.gpu
 /benchmarks/**/*.ok
@@ -48,6 +64,9 @@ results/
 /benchmarks/**/*.err
 /benchmarks/**/*.status
 /benchmarks/**/runtime.sha256
+/benchmarks/**/environment.txt
+/benchmarks/qwen4/final.txt
+/benchmarks/qwen4-baseline/*prompts.txt
 
 # Machine-local files
 /llm-asm/.inspect/
