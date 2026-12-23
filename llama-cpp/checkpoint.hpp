@@ -23,7 +23,9 @@ bool at_boundary(llama_context *ctx, uint64_t count);
 
 // Clears the entire context, then restores at most count - 1 prompt tokens.
 // Process ids[result.tokens:count] to obtain fresh logits on every path.
-resume restore(llama_context *ctx, cc_cache *cache, const uint32_t *ids, uint64_t count);
+// Set exact_cut after pricing a particular cut: reject a shorter fallback.
+resume restore(llama_context *ctx, cc_cache *cache, const uint32_t *ids, uint64_t count,
+               bool exact_cut = false);
 
 // Call immediately after processing exactly ids[0:count]. Returns bytes
 // admitted, or zero. Inspect cc_status separately for disk errors.

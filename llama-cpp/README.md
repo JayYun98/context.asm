@@ -146,6 +146,40 @@ Choose `--boundary chunk32` for extensions. The cache and the control must both 
 
 Use one private directory for each model, engine build, boundary policy and namespace. The driver hashes these inputs, including the tokenizer inside the GGUF. Keep the model and linked libraries immutable. A namespace separates compatible records. It does not authenticate them. Load serialized model state only from trusted writers.
 
+## Price restores and save intermediate cuts
+
+Use the paged CPU driver with `--boundary chunk32` and no lookahead.
+These flags are optional. The numbers here exercise the policy; substitute
+prices measured on the target engine and in the same unit.
+
+```sh
+build/ctx-llama build/stories.gguf build/edits 16 demo --paged --boundary chunk32 \
+  --checkpoint-at 32 --tier-costs 1 3 1000 --admit 2 3 1
+```
+
+- Repeat `--checkpoint-at N` for additional cut points at 32, 64, …, 480.
+  The driver sorts and deduplicates positions, skipping cuts already passed
+  or beyond this prompt's last safe boundary. It still considers the last
+  boundary. Each capture saves a complete engine state at its own position.
+- `--tier-costs RAM FILE TOKEN` sets a price per RAM page, per file page and
+  per token of prefill. The [planner](../docs/tiering.md#choose-a-complete-prefix)
+  picks a complete cut or zero. A failed exact restore clears state and
+  prefills from the beginning. Declining an expensive hit does not rewrite it.
+- `--admit HITS WRITE RETAIN` requires prices. Compare a predicted number
+  of returns to this position against a one-time write and retention price
+  per page. Estimate a RAM hit if the whole state fits, otherwise a file hit.
+  Save only if the expected gain over the current best alternative exceeds
+  both charges. This estimate ignores deduplication, future evictions and
+  storage contention. A zero return count disables new saves.
+- Compare `plan.tokens` with actual `reused`. The plan's restore, total and
+  cold values are estimates. `saved_at` lists accepted positions,
+  `skipped_at` records deliberate omissions. `saved_bytes` sums accepted
+  payloads, `capture_us` includes the admission work, and `disk_status`
+  preserves the first storage error. Inspect `cache.written_bytes` separately.
+
+The [two-process trace](../benchmarks/switch/run.py) compares this example
+against the default last cut, one-slot pressure, file only and cache off.
+
 ## Read a response
 
 ```text

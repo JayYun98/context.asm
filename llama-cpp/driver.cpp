@@ -1,4 +1,5 @@
 #include "driver.hpp"
+#include <algorithm>
 #include <cerrno>
 #include <charconv>
 #include <chrono>
@@ -34,6 +35,27 @@ settings::settings(int argc, char **argv) : model(argv[1]), path(argv[2]) {
             if (boundary != "auto" && boundary != "prompt" && boundary != "chunk32")
                 throw runtime_error("--boundary must be auto, prompt or chunk32");
         }
+        else if (flag == "--checkpoint-at") {
+            if (++i == argc) throw runtime_error("missing checkpoint position");
+            const auto n = number(argv[i]);
+            if (!n || n >= 512 || n % 32)
+                throw runtime_error("--checkpoint-at must be a multiple of 32 in 32..480");
+            cuts.push_back(static_cast<int>(n));
+        }
+        else if (flag == "--tier-costs") {
+            if (i + 3 >= argc || costs.token) throw runtime_error("expected --tier-costs RAM FILE TOKEN once");
+            costs.ram = number(argv[++i]);
+            costs.file = number(argv[++i]);
+            costs.token = number(argv[++i]);
+            if (!costs.token) throw runtime_error("TOKEN must be positive");
+        }
+        else if (flag == "--admit") {
+            if (i + 3 >= argc || admission) throw runtime_error("expected --admit HITS WRITE RETAIN once");
+            admission = true;
+            hits = number(argv[++i]);
+            write = number(argv[++i]);
+            retain = number(argv[++i]);
+        }
         else if (flag == "--lookahead") lookahead = true;
         else if (flag == "--stats") stats = true;
         else if (flag.compare(0, 2, "--") == 0) {
@@ -63,6 +85,11 @@ settings::settings(int argc, char **argv) : model(argv[1]), path(argv[2]) {
     // KV-only model. Preserve the unsplit control unless both sides use
     // the explicit fixed microbatch profile.
     if (boundary == "auto") boundary = "prompt";
+    std::sort(cuts.begin(), cuts.end());
+    cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
+    if (admission && !costs.token) throw runtime_error("--admit requires --tier-costs");
+    if ((costs.token || !cuts.empty()) && (!paged || boundary != "chunk32" || lookahead))
+        throw runtime_error("checkpoint policy requires --paged --boundary chunk32 without lookahead");
     if (!paged && (configured || lookahead || stats))
         throw runtime_error("tier options require --paged");
     if (paged && (!std::strcmp(path, "-") || !options.storage_bytes))
@@ -112,6 +139,28 @@ void store::open_dir(const std::array<uint8_t, 32> &domain) {
             throw runtime_error("incompatible cache domain or layout; use a separate directory");
         throw runtime_error("cannot bind cache: " + string(std::strerror(-cc_status(cache))));
     }
+    if (args.costs.token && cc_tier_set_costs(cache, &args.costs))
+        throw runtime_error("cannot set tier costs");
+}
+
+cc_prefix_plan store::plan(const uint32_t *ids, size_t count, size_t limit) const {
+    cc_prefix_plan choice{};
+    if (cc_tier_plan_prefix(cache, {ids, count}, limit, 32, &choice) < 0)
+        throw runtime_error("cannot plan prefix restore");
+    return choice;
+}
+
+bool store::admit(const uint32_t *ids, size_t cut, size_t bytes, bool retry) const {
+    if (!retry && cc_key_size(cache, {ids, cut}) > 0) return false;
+    if (!args.admission) return true;
+    // Estimate a future visit ending at this cut. Exclude a failed cut.
+    const auto best = plan(ids, cut, retry ? cut - 1 : cut);
+    using price = unsigned __int128;
+    const price pages = (bytes + args.options.page_bytes - 1) / args.options.page_bytes;
+    const bool fits = pages * args.options.page_bytes <= args.options.ram_bytes;
+    const price restore = pages * (fits ? args.costs.ram : args.costs.file);
+    if (restore >= best.total) return false;
+    return (best.total - restore) * args.hits > pages * (price(args.write) + args.retain);
 }
 
 size_t store::target(size_t count) const {
