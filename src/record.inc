@@ -1,5 +1,8 @@
 ; Word-wise FNV-style corruption check. Not authentication.
 digest:
+    call .init
+    jmp .words
+.init:
     mov rax,0xcbf29ce484222325
     mov r8,0x100000001b3
     mov rcx,[rdi+Record.size]
@@ -12,6 +15,7 @@ digest:
     dec edx
     jnz .head
     add rdi,8
+    ret
 .words:
     cmp rcx,8
     jb .tail
@@ -31,6 +35,43 @@ digest:
     jmp .tail
 .done:
     ret
+
+; rdi = prepared record, r10 = payload destination, r11 = external source.
+; Header and IDs occupy whole words here. Preserve v1's byte order and
+; final partial word by letting the ordinary digest finish the remainder.
+digest_copy:
+    call digest.init
+.prefix:
+    xor rax,[rdi]
+    imul rax,r8
+    add rdi,8
+    sub rcx,8
+    cmp rdi,r10
+    jb .prefix
+.copy:
+    cmp rcx,32
+    jb .rest
+%assign digest_off 0
+%rep 4
+    mov r9,[r11+digest_off]
+    mov [rdi+digest_off],r9
+    xor rax,r9
+    imul rax,r8
+%assign digest_off digest_off+8
+%endrep
+%undef digest_off
+    add rdi,32
+    add r11,32
+    sub rcx,32
+    jmp .copy
+.rest:
+    mov rsi,r11
+    mov r10,rdi
+    mov rdx,rcx
+    rep movsb
+    mov rdi,r10
+    mov rcx,rdx
+    jmp digest.words
 
 ; rdi=cache, rsi=at least 80 bytes. Check sizes before any variable read.
 check_header:

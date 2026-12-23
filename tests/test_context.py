@@ -225,6 +225,41 @@ class Cache(unittest.TestCase):
         self.assertFalse(create(0, 4096, b"x"*32))
         self.assertFalse(put(c, None, 2**64-1, None, 1))
 
+    def test_large_put_wire_compatibility(self):
+        c, other = self.pool(limit=16384), self.pool(limit=16384)
+        for key in ((4,), (4, 5), tuple(range(32))):
+            for size in [4095, *range(4096, 4128), 8192]:
+                body = bytes((i + size) % 251 for i in range(size))
+                self.assertEqual(save(c, key, body), 1)
+                n, record = read(c, key, 16384, fn=export)
+                self.assertEqual(n, len(key))
+                self.assertTrue(ingest(other, record, len(record)))
+                self.assertEqual(read(other, key, 16384), (len(key), body))
+
+    def test_put_from_replaced_slot(self):
+        borrow = bind("borrow_exact", Result, P, P, N, P)
+        c = self.pool(slots=1, limit=16384)
+        payload = bytes(range(251)) * 20
+        self.assertTrue(save(c, (1,), payload))
+        view = P()
+        self.assertEqual(borrow(c, ids((1,)), 1, C.byref(view)).length, len(payload))
+        # The longer key would overwrite the first four source bytes.
+        self.assertTrue(put(c, ids((2, 3)), 2, view, len(payload)))
+        self.assertEqual(read(c, (2, 3), 16384), (2, payload))
+        self.assertEqual(borrow(c, ids((2, 3)), 2, C.byref(view)).length, len(payload))
+        self.assertTrue(put(c, view, 4, b"new", 3))
+        self.assertEqual(read(c, struct.unpack("<4I", payload[:16])), (4, b"new"))
+
+    def test_put_extends_without_clobbering_prefix(self):
+        c = self.pool()
+        self.assertEqual(save(c, (4,), b"short"), 1)
+        self.assertEqual(save(c, (4, 1), b"long"), 1)
+        self.assertEqual(save(c, (4, 1), b"updated"), 1)
+        self.assertEqual(read(c, (4, 1, 3)), (2, b"updated"))
+        self.assertEqual(read(c, (4, 2)), (1, b"short"))
+        self.assertEqual(save(c, (8,), b"new"), 1)
+        self.assertEqual(read(c, (4, 1)), (1, b"short"))
+
     def test_record_validation(self):
         c, dest, other = self.pool(), self.pool(), self.pool(domain=b"b"*32)
         save(c, (1, 2), b"\0\0context")

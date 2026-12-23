@@ -117,7 +117,11 @@ q4_profile: resq 1
 q4_fixed: resq 1
 q4_stride: resq 1
 q4_end: resq 1
+%ifdef Q4_QSA
+q4_regions: resq (4*64+1)*3
+%else
 q4_regions: resq (2*64+1)*3        ; GPU address, constant bytes, bytes/token
+%endif
 
 section .text
 ; Build the transfer plan from the same layer discriminator as graph_alloc.
@@ -143,9 +147,24 @@ q4_init:
     cmp byte [is_qwen4],1
     jne .off
 %ifdef SERVE_PREFIX
-    ; QSA updates raw and pooled indexer K even below the sparse threshold.
+    ; A pooled row needs four raw rows. Host boundaries must not split a pool.
     cmp byte [q4_has_indexer],0
+%ifdef Q4_QSA
+    je .index_ok
+    cmp byte [kv_half],1
     jne .off
+    cmp qword [q4_idx_topk],2048
+    jne .off
+    cmp qword [hdim],256
+    jne .off
+    cmp qword [gqa_shift],3
+    jne .off
+    test qword [prefill_limit],3
+    jnz .off
+.index_ok:
+%else
+    jne .off
+%endif
 %endif
     cmp byte [mtp_disabled],1
     jne .off
@@ -221,6 +240,42 @@ q4_init:
     dec rdx
     jnz .layer
     Q4_REGION [s_ple_hist], 8192*9*4, 0
+%ifdef Q4_QSA
+    ; The pinned SM86 loader allocates FP16[128] per token and per
+    ; completed four-token pool. Only trunk layers own reusable state.
+    cmp byte [q4_has_indexer],0
+    je .no_idx
+    xor r9d,r9d
+    xor r10d,r10d
+    mov ecx,layers
+.idx:
+    cmp qword [rcx+IDX_KK],0
+    je .next_idx
+    cmp qword [rcx+QKV],0
+    jne .off
+    Q4_REGION [idx_raw_va+r9*8], 0, 256
+    Q4_REGION [idx_pool_va+r9*8], 0, 64
+    inc r10
+.next_idx:
+    add rcx,320
+    inc r9
+    cmp r9,[nlayer]
+    jb .idx
+    test r10,r10
+    jz .off
+    mov rax,[max_seq]
+    shr rax,2
+    cmp rax,[q4_idx_max_pools]
+    ja .off
+    mov rax,[max_seq]
+    add rax,[q4_idx_max_pools]
+    shl rax,8
+    imul rax,r10
+    cmp rax,[q4_idx_state_bytes]
+    jne .off
+    bts qword [q4_profile],59
+.no_idx:
+%endif
     mov [q4_end],rdi
 
     ; Limit checkpoints to whole chunks fitting header, u32 IDs and payload.
@@ -327,6 +382,115 @@ q4_init:
     leave
 .off:
     ret
+
+%macro Q4_STAMP 1
+%ifdef Q4_AUDIT
+    push rdi
+    mov edi,%1
+    call q4_stamp
+    pop rdi
+%endif
+%endmacro
+
+%ifdef Q4_AUDIT
+; FD 4: u32 request, u32 kind, i64 value. Kind 0 is a delivered ID or
+; negative readback length. Kinds 1..4 are elapsed host ns for a call.
+extern cc_borrow_exact
+section .bss
+q4_started: resq 1
+section .text
+q4_stamp:
+    push rax
+    push rsi
+    push rdx
+    push rcx
+    push r11
+    push rdi
+    sub rsp,16
+    mov eax,228                     ; clock_gettime(CLOCK_MONOTONIC)
+    mov edi,1
+    mov rsi,rsp
+    syscall
+    test rax,rax
+    jnz bad_shape
+    imul rax,[rsp],1000000000
+    add rax,[rsp+8]
+    add rsp,16
+    pop rdi
+    test edi,edi
+    jz .start
+    sub rax,[q4_started]
+    call q4_event
+    jmp .done
+.start:
+    mov [q4_started],rax
+.done:
+    pop r11
+    pop rcx
+    pop rdx
+    pop rsi
+    pop rax
+    ret
+
+q4_audit_word:
+    push rax
+    cdqe
+    xor edi,edi
+    call q4_event
+    pop rax
+    ret
+q4_event:
+    push rax
+    push qword [abi_req_id]
+    mov [rsp+4],edi
+    mov eax,1
+    mov edi,4
+    mov rsi,rsp
+    mov edx,16
+    syscall
+    cmp rax,16
+    jne bad_shape
+    add rsp,16
+    ret
+
+; The host transfer buffer is disjoint from the RAM slot. Poison the
+; former, fetch every planned device region, compare to the slot, then
+; return the host buffer to the normal suffix path.
+q4_audit_restore:
+    push r12
+    mov r12,rax
+    mov rdi,[q4_host]
+    add rdi,Q4_HEADER
+    lea rcx,[r12-Q4_HEADER]
+    mov al,0xa5
+    rep stosb
+    xor edi,edi
+    mov rsi,[q4_host]
+    mov rsi,[rsi]
+    call q4_transfer
+    cmp rax,r12
+    jne bad_shape
+    sub rsp,16
+    mov rdi,[q4_cache]
+    mov esi,text_ids
+    mov rdx,[q4_host]
+    mov rdx,[rdx]
+    mov rcx,rsp
+    call cc_borrow_exact
+    mov rsi,[rsp]
+    add rsp,16
+    cmp rdx,r12
+    jne bad_shape
+    mov rdi,[q4_host]
+    mov rcx,r12
+    repe cmpsb
+    jne bad_shape
+    lea rax,[r12-Q4_HEADER]
+    neg eax
+    call q4_audit_word
+    pop r12
+    ret
+%endif
 
 ; EDI=0 snapshot, EDI=1 restore. RSI=checkpoint position. Both directions
 ; share the validated plan. gpu_dma_copy waits for each copy semaphore.
@@ -485,7 +649,9 @@ q4_prefill:
     extern q4_region_match
     call q4_region_match
 %else
+    Q4_STAMP 0
     call cc_match
+    Q4_STAMP 1
 %endif
     test rax,rax
     jz .miss
@@ -511,7 +677,12 @@ q4_prefill:
     jnz .miss
 
     mov edi,1
+    Q4_STAMP 0
     call q4_transfer
+    Q4_STAMP 2
+%ifdef Q4_AUDIT
+    call q4_audit_restore
+%endif
     mov rcx,[q4_host]
     mov rax,[rcx+8]
     mov [ple_prev],rax
@@ -539,7 +710,9 @@ q4_prefill:
     mov rax,[q4_profile]
     mov [rcx+16],rax
     xor edi,edi
+    Q4_STAMP 0
     call q4_transfer
+    Q4_STAMP 3
     mov r8,rax
     mov rcx,[q4_host]
     mov rdx,[position]
@@ -553,7 +726,9 @@ q4_prefill:
     call q4_region_put
     add rsp,16
 %else
+    Q4_STAMP 0
     call cc_put                     ; a failed save still leaves a valid graph
+    Q4_STAMP 4
 %endif
 %ifdef Q4_SAVE_STATUS
     call q4_save_event

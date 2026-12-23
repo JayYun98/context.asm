@@ -3,6 +3,19 @@
 
 section .data
 nlinear: dq 1
+%ifdef Q4_QSA
+%define IDX_KK (8*37)
+hdim: dq 256
+gqa_shift: dq 3
+q4_idx_topk: dq 2048
+q4_idx_max_pools: dq MAX/4+64
+q4_idx_state_bytes: dq (MAX+MAX/4+64)*256
+idx_raw_va: dq raw,0
+idx_pool_va: dq pooled,0
+section .bss
+raw: resb MAX*256
+pooled: resb (MAX/4+64)*256
+%endif
 section .bss
 q4_has_indexer: resb 1
 kq_gemm_off: resb 1

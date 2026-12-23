@@ -391,12 +391,8 @@ resolve:
     jz .ram
     mov rdi,r12
     mov rsi,[r12+Cache.scratch]
-    call install
+    call install                   ; returns the slot just populated
     mov qword [r12+Cache.tier],2
-    mov rdi,r12
-    mov rsi,r13
-    mov rdx,r14
-    call find_ram
     jmp .done
 .ram:
     mov rax,rbx

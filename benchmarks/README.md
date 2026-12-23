@@ -4,6 +4,7 @@ Pick the question first. **Restart latency** includes loading a new worker. **Pr
 
 | Question | Recorded result | Method and data |
 |---|---|---|
+| What happens when B displaces A on a 4090? | Return TTFT 147.87 ms with resident reuse alone, 51.38 ms with RAM behind it. First saves cost more. | [Qwen4 six modes](qwen4/SWITCH.md) |
 | Does an earlier cut help after an edit? | 32 extra tokens reused on one edit; 6,400 IDs checked across switches and restarts | [CPU switch trace](switch/REPORT.md) |
 | Does a new worker sample the same continuation? | 7,936 matching IDs, including 3,129 after restart | [CPU generation](sessions/REPORT.md#local-generation) |
 | How much does a second checkpoint write? | 22.24% of the logical state for the long Stories15M run. Mamba wrote 100% in the short test. | [Page reuse](sessions/REPORT.md#what-changed-on-disk) |

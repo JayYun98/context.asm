@@ -31,7 +31,7 @@ llm-asm/build/prefix-ram-2/qwen35 -m "$MODEL" --ple-gguf "$PLE" --gpu 0 \
 
 Omit `--context-cache` for cold prefill. With caching enabled, the upstream controller tries its VRAM leaf and parent first. An exact hit can report the entire prompt in READY. On a miss it drops both endpoints before replacing live KV. The host adapter then restores a complete chunk prefix when possible, runs the suffix and publishes a new VRAM leaf. A failed VRAM allocation leaves the host path available.
 
-Use the default SM86 build and greedy Qwen4 without MTP. Indexed QSA models bypass both tiers at every length because the indexer updates state even before sparse selection starts. Nonzero temperatures also bypass both tiers, including zero-token warmups. This profile supports ABI v1 BEGIN, NEXT and CANCEL with RAM or v1 disk. Use the default profile for asynchronous prefetch or the page store.
+Use the default SM86 build and greedy Qwen4 without MTP. By default indexed QSA models bypass both tiers at every length: the indexer updates state even before sparse selection starts. See [indexed checkpoints](#indexed-checkpoints) for the tested opt-in. Nonzero temperatures also bypass both tiers, including zero-token warmups. This profile supports ABI v1 BEGIN, NEXT and CANCEL with RAM or v1 disk. Use the default profile for asynchronous prefetch or the page store.
 
 Set `Q4_SLOTS=N` for 1 to 1024 RAM slots, plus one scratch record. The default is 2. The binary path ends in `prefix-ram-N/qwen35` or `prefix-disk-N/qwen35`. For disk, generate a fresh `context.domain` as described below using the new pin, `prefix.patch` in place of the three legacy patches, and your exact model and settings. Use a dedicated directory and pass it on FD 3.
 
@@ -82,7 +82,7 @@ and combined plus file. Each profile starts a fresh worker and directory.
 Run A, A, B, A, B, C, D, A, then restart for A and an extension of A.
 A one-character warmup precedes each stream. Use local `TMPDIR` for
 disposable stores. The runner expects two RAM slots, eight file slots,
-greedy FP16 KV, 512-token chunks, 4,096 positions and no MTP or indexer.
+greedy FP16 KV, 512-token chunks, 4,096 positions and no MTP. Indexed weights require the QSA build.
 It rejects wrong READY counts, absent disk recovery, unstable cold
 outputs and differing TOKEN pieces. These pieces are the bytes exposed
 by the ABI, not numeric token IDs or internal tensor checks.
@@ -92,6 +92,25 @@ Only a passing trial prints a JSON line. `begin_us` ends at READY,
 includes process startup, warmup and exit. All are client measurements.
 Repeated file reads may use the OS page cache. The simulated run verifies
 the controller and protocol; measure GPU latency separately on hardware.
+
+### Indexed checkpoints
+
+With `Q4_PROFILE=prefix Q4_QSA=1` the host plan also captures the pinned
+indexer's raw FP16 rows (256 bytes per token) and pooled rows (256 bytes per
+four tokens) on each indexed trunk attention layer. The profile marks this
+layout separately. Include the build switch and exact weights in a new disk
+domain. Unaligned chunks, FP32 KV, incompatible indexer allocation, head
+geometry or top-k disable caching for indexed models. A resident hit still
+uses the upstream live KV and indexer prefix, not a host readback.
+
+Use a separate `Q4_AUDIT=1` disk binary with the runner's `--audit` flag
+to check delivered numeric IDs, call order, and a device round trip for each
+host restore. FD 4 carries a stream of little-endian request, kind and value
+records (`u32, u32, i64`). Kind zero is an ID or a negative byte count after
+comparison; kinds 1–4 time lookup, restore, capture and put in nanoseconds.
+A short write or failed comparison stops the diagnostic build. The audit
+changes the workload; collect TTFT without it. The [4090 switch report](../benchmarks/qwen4/SWITCH.md)
+includes reproduction commands, boundary cases and the first file read cost.
 
 ## Observe individual save attempts
 
