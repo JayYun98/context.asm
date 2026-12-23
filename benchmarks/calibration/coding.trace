@@ -1,0 +1,15 @@
+{
+  "origin": "example",
+  "prompts": {
+    "parse": "Review this Python parser for empty fields and malformed integers. Preserve field order and return a list of integer IDs. The implementation is def parse(text): return [int(value) for value in text.split(',') if value.strip()]. Write tests for an empty list, a trailing comma and a nonnumeric field. Explain the smallest change that would report the position of a bad field.",
+    "middle": "Review this Python parser for empty fields and malformed integers. Preserve field order and return a list of integer IDs. The implementation is def parse(text): return [int(value) for value in text.split(';') if value.strip()]. Write tests for an empty list, a trailing comma and a nonnumeric field. Explain the smallest change that would report the position of a bad field.",
+    "extend": "Review this Python parser for empty fields and malformed integers. Preserve field order and return a list of integer IDs. The implementation is def parse(text): return [int(value) for value in text.split(',') if value.strip()]. Write tests for an empty list, a trailing comma and a nonnumeric field. Explain the smallest change that would report the position of a bad field. Add a generator that yields parsed values without first constructing an intermediate list. Keep the list API as a wrapper. Show how to test that the generator stops reading after the first error.",
+    "queue": "A worker reads events from a bounded Python queue. The producer exits early when a socket closes. Explain when queue.join can hang if process(event) raises and show the smallest fix using try and finally. Include a test with two producers.",
+    "rename": "Rename the public method get_total to subtotal in a small invoice module. Support existing callers for one release. Include a warning with the correct stack level and a test that checks the caller location.",
+    "sql": "For a read-only SQLite report, list all customers and the date of their latest paid order. Include customers without orders. Explain how filtering paid orders in the WHERE clause can change a left join."
+  },
+  "workers": [
+    [{"id":"parse"}, {"id":"parse"}, {"id":"middle"}, {"id":"queue","cancel":"before"}, {"id":"extend"}, {"id":"rename","cancel":"late"}, {"id":"sql"}, {"id":"parse"}],
+    [{"id":"parse"}, {"id":"extend"}]
+  ]
+}
