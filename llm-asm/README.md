@@ -17,11 +17,39 @@ llm-asm/build/ram/qwen35 -m "$MODEL" --ple-gguf "$PLE" --gpu 0 \
 
 Use the native ABI v1 pipes with temperature zero. Omit `--context-cache` for a cold baseline. The adapter targets the pinned Linux SM86 engine, Qwen4 with dim 2048 and HC width 8192, 1 to 64 validated trunk layers, and FP16 or FP32 KV. Other models, MTP, sampling, incompatible geometry and allocation failures use cold prefill. Chat, other backends and bare metal do not use the adapter.
 
+## Opt in to the SERVE_PREFIX controller
+
+Set `Q4_PROFILE=prefix` for installation and builds. This profile pins `27dd4b655f5f3fd95bd1eb1e91c1fb80377e65b3` in `llm-asm/build/upstream-prefix`. The default profile still uses `db1c051`.
+
+```sh
+Q4_PROFILE=prefix sh llm-asm/install.sh /path/to/llm.asm
+make build/context.o
+make -C llm-asm Q4_PROFILE=prefix test all test-disk
+llm-asm/build/prefix-ram-2/qwen35 -m "$MODEL" --ple-gguf "$PLE" --gpu 0 \
+    --serve-abi --no-mtp --context-cache --prefill-chunk 64
+```
+
+Omit `--context-cache` for cold prefill. With caching enabled, the upstream controller tries its VRAM leaf and parent first. An exact hit can report the entire prompt in READY. On a miss it drops both endpoints before replacing live KV. The host adapter then restores a complete chunk prefix when possible, runs the suffix and publishes a new VRAM leaf. A failed VRAM allocation leaves the host path available.
+
+Use the default SM86 build and greedy Qwen4 without MTP. Indexed QSA models bypass both tiers at every length because the indexer updates state even before sparse selection starts. Nonzero temperatures also bypass both tiers, including zero-token warmups. This profile supports ABI v1 BEGIN, NEXT and CANCEL with RAM or v1 disk. Use the default profile for asynchronous prefetch or the page store.
+
+Set `Q4_SLOTS=N` for 1 to 1024 RAM slots, plus one scratch record. The default is 2. The binary path ends in `prefix-ram-N/qwen35` or `prefix-disk-N/qwen35`. For disk, generate a fresh `context.domain` as described below using the new pin, `prefix.patch` in place of the three legacy patches, and your exact model and settings. Use a dedicated directory and pass it on FD 3.
+
+```sh
+make -C llm-asm Q4_PROFILE=prefix Q4_DISK=1 Q4_SLOTS=4 test all
+llm-asm/build/prefix-disk-4/qwen35 -m "$MODEL" --ple-gguf "$PLE" --gpu 0 \
+    --serve-abi --no-mtp --context-cache --prefill-chunk 64 3<"$CACHE_DIR"
+```
+
+The build derives `prefix.domain` from the profile tag and the 32 input bytes. Use that derived file for tools that need the record namespace. The runtime profile also checks the sequence limit and K-quant mode. Different domains can overwrite the same disk slots, so keep directories separate.
+
+The prefix tests run the patched ABI and VRAM controller with simulated transfers and forward passes. They compare TOKEN and END frames against cold runs, check live state and count forwarded tokens. With two RAM slots, A/B/A/A reports 0, 0, 8, 9 cached tokens for nine-token prompts and four-token chunks. The disk fixture checks restart and incompatible settings. Neither fixture runs a GPU.
+
 ## Checkpoints
 
-Each eligible BEGIN looks up the longest complete token prefix strictly shorter than the prompt. The engine keeps its original chunk boundaries. It saves at most one new checkpoint at the last full chunk before the end, capped to fit the record. A prompt exactly one chunk long seeds later extensions. Shorter prompts bypass the cache. The upstream default chunk size is 512. READY reports the restored token count. Forward always runs on a nonempty suffix to regenerate the final hidden state, logits and per-step scratch.
+On the host path, each eligible BEGIN looks up the longest complete token prefix strictly shorter than the prompt. The engine keeps its original chunk boundaries. It saves at most one new checkpoint at the last full chunk before the end, capped to fit the record. A prompt exactly one chunk long seeds later extensions. Shorter prompts bypass the cache. The upstream default chunk size is 512. READY reports the restored token count. Forward always runs on a nonempty suffix to regenerate the final hidden state, logits and per-step scratch.
 
-The adapter sizes two slots, a scratch record and the CPU-visible DMA buffer from the model and sequence limit. See [capacity and asynchronous prefetch](async.md). A record includes the 80-byte core header, u32 IDs and a payload. The payload starts with position, two PLE predecessor IDs and a runtime profile. Then come each layer's used K and V rows or complete convolution and SSM buffers, followed by all nine PLE history rows. The engine waits for forward completion. Each copy waits for its semaphore. A failed save leaves the live forward state intact. The driver primitive has no recoverable DMA error or timeout result.
+By default the adapter sizes two slots, a scratch record and the CPU-visible DMA buffer from the model and sequence limit. See [capacity and asynchronous prefetch](async.md). A record includes the 80-byte core header, u32 IDs and a payload. The payload starts with position, two PLE predecessor IDs and a runtime profile. Then come each layer's used K and V rows or complete convolution and SSM buffers, followed by all nine PLE history rows. The engine waits for forward completion. Each copy waits for its semaphore. A failed save leaves the live forward state intact. The driver primitive has no recoverable DMA error or timeout result.
 
 ## Optional disk build
 

@@ -7,17 +7,32 @@ extern cc_create, cc_match, cc_put
 %error Q4_RECORD outside core bounds
 %endif
 %define Q4_HEADER 24                ; position, ple_prev[2], runtime profile
+%ifndef Q4_SLOTS
 %define Q4_SLOTS 2
+%endif
+%if Q4_SLOTS < 1 || Q4_SLOTS > 1024
+%error Q4_SLOTS outside core bounds
+%endif
 
 section .rodata
 %ifdef Q4_DISK
 extern cc_bind
+%ifdef SERVE_PREFIX
 %ifdef Q4_FIXTURE
+q4_namespace: times 32 db 0x27
+%else
+q4_namespace: incbin "prefix.domain"
+    times -(($-q4_namespace) != 32) db 0
+%endif
+%elifdef Q4_FIXTURE
 q4_namespace: times 32 db 0xa5
 %else
 q4_namespace: incbin "context.domain"
     times -(($-q4_namespace) != 32) db 0
 %endif
+%elifdef SERVE_PREFIX
+q4_namespace: db 'llm.asm/27dd4b6/qwen4/prefix/v1'
+    times 32-($-q4_namespace) db 0
 %else
 q4_namespace: db 'llm.asm/db1c051/qwen4/v1'
     times 32-($-q4_namespace) db 0
@@ -60,6 +75,11 @@ q4_init:
     jne .off
     cmp byte [is_qwen4],1
     jne .off
+%ifdef SERVE_PREFIX
+    ; QSA updates raw and pooled indexer K even below the sparse threshold.
+    cmp byte [q4_has_indexer],0
+    jne .off
+%endif
     cmp byte [mtp_disabled],1
     jne .off
     cmp byte [mtp_ready],0
@@ -90,6 +110,16 @@ q4_init:
     shl rax,8
     cmp qword [ple_table_base],0
     setne al
+%ifdef SERVE_PREFIX
+    ; Bits 0..40 retain the original profile. Tag this layout independently.
+    mov rdx,[max_seq]
+    shl rdx,41
+    or rax,rdx
+    movzx edx,byte [kq_gemm_off]
+    shl rdx,58
+    or rax,rdx
+    bts rax,63
+%endif
     mov [q4_profile],rax
     mov r8,[kvwidth]
     test r8,r8
@@ -332,7 +362,11 @@ q4_prefill:
 %endif
     cmp qword [q4_cache],0
     je .cold
+%ifdef SERVE_PREFIX
+    cmp dword [temperature],0
+%else
     cmp dword [abi_use_sample],0
+%endif
     jne .cold
     mov rax,[abi_prompt_toks]
     cmp rax,[prefill_limit]
