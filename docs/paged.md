@@ -69,12 +69,59 @@ Call `cc_create_paged` with `cc_options` and a domain. The cache copies both. Th
 | `cc_key_size` | Find an exact committed key without loading its payload or changing its recency. Returns the byte count, zero for absent or a negative errno. Does not include a staged import or check the page data. |
 | `cc_borrow`, `cc_borrow_exact` | Return one read-only view. A contiguous run already in RAM can be borrowed directly. Other layouts use the assembly buffer. The first call finds the longest saved token prefix. The second requires the full key. Consume the view before another operation. `cc_tier`, `cc_status` and `cc_metrics_read` preserve it. |
 | `cc_fork` | Branch from an exact saved key. Changes must be ordered, disjoint and inside the new length. Growth fills with zeros. The target may equal the source. Branches own their references, so eviction of the parent cannot remove the child. |
+| `cc_capture_regions` | Extend an exact parent key. Supply only the new bytes for append-only regions and the complete replacement for mutable regions. See [incremental capture](#incremental-capture). |
 | `cc_submit`, `cc_submit_exact` | Return 1 when a read starts. Return 0 for no cold pages, insufficient RAM for a full hit, unavailable backend or busy cache. The exact variant skips shorter keys. |
 | `cc_complete(c, wait)` | Poll with 0 or wait with 1. Returns `-EAGAIN` while pending, a positive token count after promotion, or 0 if idle, stale or rejected. The caller must reap the read. Keep the forked worker for this call. |
 | `cc_export`, `cc_import` | Exchange one checked v1 envelope. An attached receiver stages one uncommitted record in RAM, including header and IDs. A subsequent import replaces it. `cc_flush` commits it. Forking from a staged base returns `-EAGAIN` until flush. |
 | `cc_open_catalog`, `cc_key_at` | Open an existing store with a shared read lock. Iterate the committed keys without reading the page file. Each key is borrowed. `cc_destroy` releases the reader. |
 
 A cache has one owner and one pending read. The async path reads absent unique pages into temporary memory. A replacement invalidates the pending read. Completion checks every page before promotion. `CC_IO_AUTO` tries `io_uring` first and can fall back to a local worker. Check `ring_error`, `ring_reads` and `worker_reads`. `cc_prefetch` issues a kernel readahead hint only. These calls use file descriptors. A hit can come from the filesystem cache.
+
+## Incremental capture
+
+Use `cc_capture_regions` when the engine knows which bytes of a saved
+checkpoint remain valid. Save the first checkpoint with `cc_put` or
+`cc_capture`. For example, a parent contains 8192 bytes of keys, 8192
+bytes of values and 4 bytes of recurrent state. The child adds a row to
+each KV array and replaces the state.
+
+```c
+const cc_region regions[] = {
+    {CC_REGION_APPEND,      0, 8192, new_k, 4096},
+    {CC_REGION_APPEND,   8192, 8192, new_v, 4096},
+    {CC_REGION_REPLACE, 16384,    4, new_ssm, 4},
+};
+int64_t rc = cc_capture_regions(cache, parent, child, regions, 3);
+```
+
+Use offsets in the **parent** payload, excluding the record header and
+token IDs. The regions must partition it in order with no gaps or overlaps.
+Each covers at least one byte. Append adds data at that region's end.
+Use `NULL, 0` to keep it unchanged. Replace discards the old region and
+requires a nonempty new value. The store concatenates the results in order.
+The child key must start with all parent IDs and add at least one ID.
+The complete child record must fit `record_limit`.
+
+The engine owns the layout. It must verify that the exact parent still
+represents the intended state, update any embedded lengths or checksums,
+and supply immutable host buffers until return. Use a full capture if those
+conditions do not hold. The store cannot infer tensor boundaries or tell
+whether an engine rewrote earlier KV rows. No region descriptors persist.
+
+Whole parent pages that still form whole child pages share references,
+even at different page indices. The store checks cold shared pages on
+read. A shift by part of a page can require rebuilding all following
+pages. Align growth to the page size where possible. The child owns its
+references and survives parent eviction. Read it with `cc_borrow_exact`
+or export a normal `CTXASM01` record. The optional symbol keeps paged ABI 1
+and the `CTXPG001` catalog layout.
+
+A negative return publishes nothing. A missing parent returns `-ENOENT`.
+A pending import for either key returns `-EAGAIN`. Use `cc_flush` to commit
+the import before retrying. On zero, check `cc_status` for a directory
+sync error as for [group writes](#group-writes). Success counts as one
+capture and one fork. Run `make test-paged` for the [C test](../tests/test_regions.c)
+of KV and recurrent state restoration, restart, and recovery.
 
 ## Group writes
 

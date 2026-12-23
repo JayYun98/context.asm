@@ -39,7 +39,7 @@ uint64_t cc_backend_digest(const Record *);
 struct Page {
     Page *next;
     Page *older, *newer;
-    const uint8_t *staged; /* borrowed only during a file-only batch */
+    const uint8_t *staged; /* borrowed until commit or rollback in a file-only store */
     uint64_t hash, seen;
     uint32_t bytes, refs;
     union { uint32_t projected; uint32_t read_index; }; /* exclusive plan/lookup scratch */
