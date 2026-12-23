@@ -37,6 +37,67 @@ q4_namespace: db 'llm.asm/27dd4b6/qwen4/prefix/v1'
 q4_namespace: db 'llm.asm/db1c051/qwen4/v1'
     times 32-($-q4_namespace) db 0
 %endif
+%ifdef Q4_SAVE_STATUS
+; Opt-in diagnostic for the single-owner ABI loop. Keep stdout framing intact.
+extern cc_status
+section .data
+q4_event: db 'context.asm save req='
+q4_event_req: times 16 db '0'
+    db ' cut='
+q4_event_cut: times 16 db '0'
+    db ' admitted='
+q4_admitted: db '0'
+    db ' bound='
+q4_bound: db '0'
+    db ' errno='
+q4_event_error: times 16 db '0'
+    db 10
+q4_event_len equ $-q4_event
+q4_hex: db '0123456789abcdef'
+section .text
+; RAX -> 16 ASCII hexadecimal digits at RDI.
+q4_format_hex:
+    mov ecx,16
+.next:
+    rol rax,4
+    mov edx,eax
+    and edx,15
+    mov dl,[q4_hex+rdx]
+    mov [rdi],dl
+    inc rdi
+    dec ecx
+    jnz .next
+    ret
+
+q4_save_event:
+    sub rsp,8
+    test eax,eax
+    setnz byte [q4_admitted]
+    add byte [q4_admitted],'0'
+    ; An unsuccessful put may leave an earlier operation's status behind.
+    xor eax,eax
+    cmp byte [q4_admitted],'1'
+    jne .format
+    mov rdi,[q4_cache]
+    call cc_status
+    neg rax
+.format:
+    mov edi,q4_event_error
+    call q4_format_hex
+    mov rax,[abi_req_id]
+    mov edi,q4_event_req
+    call q4_format_hex
+    mov rax,[position]
+    mov edi,q4_event_cut
+    call q4_format_hex
+    mov eax,1
+    mov edi,2
+    mov esi,q4_event
+    mov edx,q4_event_len
+    syscall
+    add rsp,8
+    ret
+%endif
 section .bss
 q4_enabled: resb 1
 alignb 8
@@ -235,6 +296,11 @@ q4_init:
     mov esi,3
     mov edx,8
     call cc_bind
+%ifdef Q4_SAVE_STATUS
+    test eax,eax
+    setnz byte [q4_bound]
+    add byte [q4_bound],'0'
+%endif
 %endif
 .done:
     leave
@@ -448,6 +514,9 @@ q4_prefill:
     mov esi,text_ids
     mov rdi,[q4_cache]
     call cc_put                     ; a failed save still leaves a valid graph
+%ifdef Q4_SAVE_STATUS
+    call q4_save_event
+%endif
 .tail:
     leave
     mov rax,[position]
