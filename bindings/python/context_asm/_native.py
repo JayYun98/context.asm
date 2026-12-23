@@ -23,6 +23,14 @@ class Span(C.Structure):
     _fields_ = [("ids", C.POINTER(U32)), ("count", U64)]
 
 
+class Costs(C.Structure):
+    _fields_ = [(name, U64) for name in ("ram", "device", "file", "token")]
+
+
+class PrefixPlan(C.Structure):
+    _fields_ = [(name, U64) for name in ("tokens", "restore", "total", "cold")]
+
+
 class PutItem(C.Structure):
     _fields_ = [("key", Span), ("data", C.c_char_p), ("bytes", U64)]
 
@@ -77,6 +85,9 @@ def library():
     bind("borrow", Result, Ptr, Ptr, U64, C.POINTER(Ptr))
     bind("borrow_exact", Result, Ptr, Ptr, U64, C.POINTER(Ptr))
     bind("tier", U64, Ptr)
+    if hasattr(lib, "cc_tier_plan_prefix"):
+        bind("tier_set_costs", I64, Ptr, C.POINTER(Costs))
+        bind("tier_plan_prefix", I64, Ptr, Span, U64, U64, C.POINTER(PrefixPlan))
     bind("status", I64, Ptr)
     bind("fork", I64, Ptr, Span, Span, U64, C.POINTER(Edit), U64)
     bind("metrics_read", I64, Ptr, C.POINTER(Metrics))

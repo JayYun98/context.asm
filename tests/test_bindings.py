@@ -20,6 +20,56 @@ PAYLOAD = bytes(range(256)) * 32 + b"\0test"
 
 
 class PythonClient(unittest.TestCase):
+    def test_prefix_costs_and_admission(self):
+        prompt = tuple(range(9))
+        config = Config(4, 32768, 4096, 4096, 65536)
+        with tempfile.TemporaryDirectory() as folder, Cache(DOMAIN, folder, config) as db:
+            db.put(prompt[:8], b"long")
+            db.put(prompt[:4], b"short")
+            db.set_costs(ram=1, file=60, token=10)
+            before = db.metrics()
+            plan = db.plan_prefix(prompt, alignment=4)
+            self.assertEqual((plan.tokens, plan.restore, plan.total, plan.cold), (4, 1, 51, 90))
+            self.assertFalse(plan.should_save(expected_hits=1, restore_cost=5, write_cost=45,
+                                              retention_cost=1))
+            self.assertTrue(plan.should_save(expected_hits=2, restore_cost=5, write_cost=45,
+                                             retention_cost=1))
+            self.assertEqual(db.plan_prefix(prompt, limit=3).tokens, 0)
+            self.assertEqual(db.plan_prefix(prompt, alignment=3).tokens, 0)
+            self.assertEqual(db.plan_prefix([0, 1, 2, 9, 4]).tokens, 0)
+            self.assertEqual(before, db.metrics())
+            self.assertEqual(db.match(prompt[:plan.tokens], exact=True).payload, b"short")
+            db.set_costs(ram=1, file=25, token=10)
+            self.assertEqual(db.plan_prefix(prompt).tokens, 8)
+            self.assertEqual(db.plan_prefix(prompt, limit=7).tokens, 4)
+            db.set_costs(ram=40, file=80, token=10)
+            self.assertEqual(db.plan_prefix(prompt).tokens, 0)
+            self.assertEqual(db.match(prompt).payload, b"long")
+            with self.assertRaises(ValueError):
+                db.plan_prefix(prompt, alignment=0)
+
+    def test_prefix_cost_overflow_and_staged_import(self):
+        ids = tuple(range(5))
+        high = (1 << 64) - 1
+        with tempfile.TemporaryDirectory() as folder, Cache(DOMAIN, folder, CONFIG) as db:
+            with self.assertRaises(OSError) as e:
+                db.plan_prefix(ids)
+            self.assertEqual(e.exception.errno, errno.EINVAL)
+            db.put(ids[:3], b"x" * 4096)
+            db.put(ids[:4], b"y" * 4096 + b"z")
+            db.set_costs(ram=high, file=high, token=high - 1)
+            # Both totals saturate, but restoring three tokens still costs one unit less.
+            plan = db.plan_prefix(ids)
+            self.assertEqual((plan.tokens, plan.total), (3, high))
+            with Cache(DOMAIN, config=CONFIG) as peer:
+                peer.put(ids[:3], b"w" * 4096 + b"j")
+                db.import_record(peer.export(ids[:3]))
+            db.set_costs(ram=1, file=1, token=10)
+            self.assertEqual(db.plan_prefix(ids).tokens, 4)
+            plan = db.plan_prefix(ids, limit=3)
+            self.assertEqual((plan.tokens, plan.restore), (3, 2))
+            self.assertEqual(db.match(ids[:3], exact=True).payload, b"w" * 4096 + b"j")
+
     def test_lazy_sizes_follow_updates_without_the_optional_symbol(self):
         with tempfile.TemporaryDirectory() as folder, Cache(DOMAIN, folder, CONFIG) as db:
             with patch.object(db._lib, "cc_key_size", None, create=True):

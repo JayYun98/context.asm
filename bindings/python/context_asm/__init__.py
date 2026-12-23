@@ -73,6 +73,19 @@ class Hit:
 
 
 @dataclass(frozen=True)
+class PrefixPlan:
+    tokens: int
+    restore: int
+    total: int
+    cold: int
+
+    def should_save(self, *, expected_hits, restore_cost, write_cost, retention_cost=0):
+        """Price a new full cut against this plan for the same input."""
+        savings = self.total - _number(restore_cost)
+        return savings * _number(expected_hits) > _number(write_cost) + _number(retention_cost)
+
+
+@dataclass(frozen=True)
 class Record:
     domain: bytes
     ids: Tuple[int, ...]
@@ -229,6 +242,23 @@ class Cache:
         handle = self._handle()
         _check(self._lib.cc_put_many(handle, batch, count))
         _check(self._lib.cc_status(handle))
+
+    def set_costs(self, *, ram, file, token, device=0):
+        """Set per-page prices and a positive prefill cost per token."""
+        if not hasattr(self._lib, "cc_tier_plan_prefix"):
+            raise NotImplementedError("this library lacks cc_tier_plan_prefix")
+        costs = N.Costs(_number(ram), _number(device), _number(file), _number(token, low=1))
+        _check(self._lib.cc_tier_set_costs(self._handle(), C.byref(costs)))
+
+    def plan_prefix(self, ids, *, limit=None, alignment=1):
+        """Compare complete aligned checkpoints with cold prefill, without reading bodies."""
+        if not hasattr(self._lib, "cc_tier_plan_prefix"):
+            raise NotImplementedError("this library lacks cc_tier_plan_prefix")
+        key, plan = _ids(ids), N.PrefixPlan()
+        cap = len(key) if limit is None else _number(limit, len(key))
+        _check(self._lib.cc_tier_plan_prefix(self._handle(), N.Span(key, len(key)), cap,
+                                             _number(alignment, low=1), C.byref(plan)))
+        return PrefixPlan(plan.tokens, plan.restore, plan.total, plan.cold)
 
     def match(self, ids, *, exact=False):
         """Find the longest prefix, or require a complete key for saved logits."""

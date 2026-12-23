@@ -29,6 +29,41 @@ Set `cc_tier_costs` with `cc_tier_set_costs`. Supply RAM, device and file costs 
 - Call `cc_tier_prefetch(cache, next_key)` while doing other work. For `CC_PREFETCH_FILE`, reap with `cc_complete`. For `CC_PREFETCH_DEVICE`, reap with `cc_tier_progress`. A file hint (`CC_PREFETCH_HINT`) or zero needs no completion. Device prefetch queues at most one batch. Lookup and planning poll automatic transfers. Explicit tickets always belong to the caller.
 - `cc_tier_borrow_exact(cache, key, &payload, &bytes)` returns `CC_RESTORE` for a validated borrow. On `CC_RECOMPUTE`, run prefill in the engine. Negative results are errors. The usual borrowed pointer lifetime applies.
 
+## Choose a complete prefix
+
+Use `cc_tier_plan_prefix(cache, prompt, limit, alignment, &plan)` when a shorter
+RAM hit may beat a longer file hit. Set costs first. Supply all prompt IDs, the
+last position the engine can safely resume from (inclusive, zero means none)
+and a positive token multiple. A runner that needs at least one new forward
+step sets the limit to prompt length minus one. Use an exact lookup instead
+for states that contain logits for only one complete prompt.
+
+The planner scans matching saved boundaries, including a staged import that
+shadows a disk key. It counts distinct pages per candidate and adds the cost of
+prefilling the remaining tokens. A tie with cold prefill returns
+`CC_RECOMPUTE` with zero tokens; ties between cheaper restores favor the longer
+cut. Internal comparisons retain full precision. Reported prices saturate at
+`UINT64_MAX`. The planner reads no bodies and does not refresh the LRU.
+
+```python
+cache.set_costs(ram=1, file=60, token=10)
+plan = cache.plan_prefix(ids, limit=len(ids) - 1, alignment=32)
+hit = cache.match(ids[:plan.tokens], exact=True) if plan.tokens else None
+```
+
+A plan is neither a reservation nor a validated hit. Check the exact result,
+then check engine state. On rejection, clear any partially installed state
+and recompute. Existing longest-prefix calls still return the longest match.
+
+For admission, plan a **future request ending at the candidate boundary**, then
+call `plan.should_save(expected_hits=2, restore_cost=5, write_cost=45, retention_cost=1)`.
+This compares the expected savings over the best existing path against the
+one-time write plus the cost of displaced capacity. Here two means two
+predicted returns, not two measured hits. All prices are caller estimates in
+one unit; include host-to-device transfer in the per-page prices if relevant.
+The decision does not write or evict anything. Avoid saturated prices for
+admission: the reported total is a lower bound in that case.
+
 ## Change live budgets
 
 `cc_tier_limits(cache, ram, device, storage)` rounds byte limits down to pages and clamps to configured capacities. Use `UINT64_MAX` to restore a ceiling. Read actual limits and usage with `cc_metrics_read`. Device usage includes outstanding reservations. These limits cover retained pages. Adapter allocations, metadata and transient I/O buffers are separate. To free CUDA allocations, detach and destroy the adapter.

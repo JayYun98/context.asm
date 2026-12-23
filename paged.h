@@ -128,6 +128,18 @@ typedef struct {
 enum { CC_RECOMPUTE = 0, CC_RESTORE = 1 };
 int64_t cc_tier_set_costs(cc_cache *, const cc_tier_costs *); /* NULL resets */
 int64_t cc_tier_plan(cc_cache *, cc_span, cc_tier_estimate *);
+
+typedef struct {
+    uint64_t tokens, restore, total, cold;
+} cc_prefix_plan;
+
+/* Price every matching saved cut up to limit (inclusive) divisible by
+   alignment. Requires costs set. Total includes residual prefill; cold
+   wins ties, then the longer cut. No payload I/O. On CC_RESTORE borrow
+   exactly plan.tokens IDs and check the result before using it. */
+int64_t cc_tier_plan_prefix(cc_cache *, cc_span prompt, uint64_t limit,
+                            uint64_t alignment, cc_prefix_plan *);
+
 enum { CC_PREFETCH_FILE = 1, CC_PREFETCH_HINT = 2, CC_PREFETCH_DEVICE = 3 };
 int64_t cc_tier_prefetch(cc_cache *, cc_span);
 int64_t cc_tier_borrow_exact(cc_cache *, cc_span, const void **payload, uint64_t *bytes);
