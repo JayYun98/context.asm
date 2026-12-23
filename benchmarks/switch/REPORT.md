@@ -49,3 +49,26 @@ profile retains zero pages in RAM. Other profiles allow 64 MiB. Eight slots
 unless specified, 64 KiB pages, worker I/O. The middle edit alone benefits
 from the extra cut. It is faster to skip a save when that prefix never returns.
 Ten traces are too few to establish a general tail-latency advantage.
+
+## Publishing multiple cuts together
+
+Repeat the same two-worker workload with the same model. Compare individual
+saves to `--batch-bytes 8388608`, rotating and reversing the order of the
+two cached profiles and the cold control. This is a separate paired run.
+
+```sh
+python3 -B benchmarks/switch/run.py build/groups.jsonl --run build/ctx-llama build/stories.gguf --grouped --trials 18
+```
+
+| 18 traces per profile | Publications | Capture ms | Generation ms | Wall ms | TTFT p50 / p95 ms |
+|---|---:|---:|---:|---:|---:|
+| Off | 0 | 0 | 1,165.14 | 1,331.17 | 92.99 / 123.86 |
+| Individual | 7 | 34.66 | 682.81 | 1,031.47 | 25.15 / 111.50 |
+| Grouped | 5 | 26.53 | 679.84 | 1,028.29 | 25.70 / 108.52 |
+
+Both paths saved the same seven cuts, restored 832 tokens per trace, read
+1,994,464 bytes and wrote 4,432,592 bytes. All 5,760 cached IDs matched
+their cold controls. Grouping reduced capture time in 16/18 pairs (median
+paired saving 6.60 ms). Generation improved in 10/18 pairs. The evidence
+supports fewer publications and lower save cost here; the total latency
+difference is small and noisy. Additional staging consumes transient RAM.

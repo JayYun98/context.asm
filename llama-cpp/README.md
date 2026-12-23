@@ -161,6 +161,16 @@ build/ctx-llama build/stories.gguf build/edits 16 demo --paged --boundary chunk3
   The driver sorts and deduplicates positions, skipping cuts already passed
   or beyond this prompt's last safe boundary. It still considers the last
   boundary. Each capture saves a complete engine state at its own position.
+- `--batch-bytes N` with `--checkpoint-at` stages multiple positions from
+  one request for [group publication](../docs/paged.md#group-writes).
+  Set a staging budget of 1 to 134217728 bytes. Both the sum of records
+  and the page-rounded payloads must fit. Slot or byte pressure flushes
+  the earlier group; an oversized individual state uses direct capture.
+  Buffers are temporary and separate from retained RAM. Admission also
+  considers the earlier staged cuts. Inspect `publications` for the number
+  of successful catalog updates, including individual writes. A nonzero
+  `disk_status` stops subsequent saves for this request. Earlier groups
+  can remain visible. Check status even if the publication count is positive.
 - `--tier-costs RAM FILE TOKEN` sets a price per RAM page, per file page and
   per token of prefill. The [planner](../docs/tiering.md#choose-a-complete-prefix)
   picks a complete cut or zero. A failed exact restore clears state and

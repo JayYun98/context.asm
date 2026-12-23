@@ -25,6 +25,7 @@ PROFILES = {
     "last-cut": PAGED,
     "multi": MULTI,
     "file": [*MULTI, "--ram-bytes", "0"],
+    "grouped": [*MULTI, "--batch-bytes", "8388608"],
 }
 # Depend on the pinned tokenizer. A has 142 tokens, B has 38, X has 161.
 EXPECTED = {
@@ -33,7 +34,7 @@ EXPECTED = {
     "last-cut": [0, 128, 0, 128, 128, 0, 0, 128, 128, 160],
     "multi": [0, 128, 0, 128, 128, 32, 0, 128, 128, 160],
 }
-EXPECTED["file"] = EXPECTED["multi"]
+EXPECTED["file"] = EXPECTED["grouped"] = EXPECTED["multi"]
 
 
 def trace(binary, model, profile):
@@ -69,8 +70,13 @@ def verify(profile, workers, cold):
                 r["prompt_tokens"] != control["prompt_tokens"] or r["boundary"] != "chunk32" or
                 r["prefill_tokens"] + n != r["prompt_tokens"] or
                 r["ids"] != control["ids"] or len(r["ids"]) != STEPS or
-                (profile in ("multi", "file") and r["plan"]["tokens"] != n)):
+                (profile in ("multi", "file", "grouped") and r["plan"]["tokens"] != n)):
             raise ValueError((profile, i, source, r["source"], r["ids"], control["ids"]))
+    publications = sum(r.get("publications", 0) for r in rows)
+    if profile == "grouped" and publications != 5:
+        raise ValueError(("group count", publications))
+    if profile == "multi" and "publications" in rows[0] and publications != 7:
+        raise ValueError(("individual publication count", publications))
     m = Counter()
     for worker in workers:
         m.update(worker["rows"][-1].get("cache", {}))
@@ -79,6 +85,7 @@ def verify(profile, workers, cold):
                              (profile == "one-slot" and not m["evictions"])):
         raise ValueError((profile, "wrong cache counters", m))
     return {"wall_us": sum(w["wall_us"] for w in workers),
+            "middle_us": rows[5]["ttft_us"],
             "trace_us": sum(r["generation_us"] for r in rows),
             "ttft_us": [r["ttft_us"] for r in rows],
             "capture_us": sum(r["capture_us"] for r in rows),
@@ -90,7 +97,12 @@ def verify(profile, workers, cold):
 def report(path):
     lines = iter(path.read_text().splitlines())
     meta = json.loads(next(lines))
-    data = {name: [] for name in PROFILES}
+    names = list(PROFILES)
+    if meta.get("grouped"):
+        names = ["off", "multi", "grouped"]
+    else:
+        names.remove("grouped")
+    data = {name: [] for name in names}
     reference = {}
     for line in lines:
         record = json.loads(line)
@@ -99,8 +111,18 @@ def report(path):
             expected = reference.setdefault(key, (row["ids"], row["prompt_tokens"]))
             if (row["ids"], row["prompt_tokens"]) != expected:
                 raise ValueError(("unstable control", key))
-        for name in PROFILES:
+        if set(record) != set(names):
+            raise ValueError("incomplete profiles")
+        for name in names:
             data[name].append(verify(name, record[name], cold))
+        if meta.get("grouped"):
+            for field in ("written_bytes", "read_bytes", "evictions"):
+                if data["multi"][-1][field] != data["grouped"][-1][field]:
+                    raise ValueError(("unequal work", field))
+            def saves(name):
+                return [row["saved_at"] for w in record[name] for row in w["rows"]]
+            if saves("multi") != saves("grouped"):
+                raise ValueError("unequal saved positions")
     if not data["off"] or len(data["off"]) != meta["trials"]:
         raise ValueError("incomplete trials")
     print(json.dumps(meta))
@@ -116,18 +138,24 @@ def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("path", type=Path)
     cli.add_argument("--run", nargs=2, metavar=("DRIVER", "MODEL"))
+    cli.add_argument("--grouped", action="store_true", help="pair grouped and individual saves with a cold control")
     cli.add_argument("--trials", type=int, default=5)
     args = cli.parse_args()
     if args.run:
         if args.trials < 1:
             cli.error("expected positive trial count")
-        names = list(PROFILES)
+        names = (["off", "multi", "grouped"] if args.grouped else
+                 [k for k in PROFILES if k != "grouped"])
         with args.path.open("x") as out:
             sums = [hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in args.run]
-            print(json.dumps({"trials": args.trials, "binary": sums[0], "model": sums[1]}), file=out)
+            print(json.dumps({"trials": args.trials, "binary": sums[0], "model": sums[1],
+                              "grouped": args.grouped}), file=out)
             for i in range(args.trials):
                 j = i % len(names)
-                trials = {k: trace(*args.run, k) for k in names[j:] + names[:j]}
+                order = names[j:] + names[:j]
+                if args.grouped and i // len(names) % 2:
+                    order.reverse()
+                trials = {k: trace(*args.run, k) for k in order}
                 print(json.dumps(trials, separators=(",", ":")), file=out, flush=True)
                 cold = [r for w in trials["off"] for r in w["rows"]]
                 for name in names:
