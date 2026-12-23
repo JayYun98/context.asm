@@ -51,6 +51,48 @@ On the host path, each eligible BEGIN looks up the longest complete token prefix
 
 By default the adapter sizes two slots, a scratch record and the CPU-visible DMA buffer from the model and sequence limit. See [capacity and asynchronous prefetch](async.md). A record includes the 80-byte core header, u32 IDs and a payload. The payload starts with position, two PLE predecessor IDs and a runtime profile. Then come each layer's used K and V rows or complete convolution and SSM buffers, followed by all nine PLE history rows. The engine waits for forward completion. Each copy waits for its semaphore. A failed save leaves the live forward state intact. The driver primitive has no recoverable DMA error or timeout result.
 
+### Compare tiers in one prefix binary
+
+Use at most one option per process. The prefix build accepts
+`--context-vram-only` for just its resident controller, `--context-host-only`
+for host checkpoints without the resident controller, and `--context-cache`
+for both. The VRAM-only path reserves no host cache or staging buffer and
+does not bind FD 3. It still applies the profile checks above. In the host
+and combined modes a disk build uses RAM when FD 3 is absent. For a clean
+comparison launch each process with the intended descriptors.
+
+After installing the prefix profile, run `make integration-prefix` from
+the repository root. It builds the engine and runs the ABI, disk, status
+and [switch trace](../tests/qwen4_switch.py) with simulated devices.
+The trace under `build/q4-mock-switch.jsonl` has no performance numbers.
+
+For a real run, use a two-slot prefix disk build with a private domain
+covering the specific weights, PLE file, prefix patch, engine build and
+execution settings. Use the disk domain procedure below with the prefix
+pin and patch. Do not use fixture binaries for inference.
+
+```sh
+make -C llm-asm Q4_PROFILE=prefix Q4_DISK=1 Q4_SLOTS=2 all
+python3 -B tests/qwen4_switch.py llm-asm/build/prefix-disk-2/qwen35 "$MODEL" "$PLE" \
+  --trials 6 --steps 16 > build/qwen4-switch.jsonl
+```
+
+Each trial rotates six profiles: cold, VRAM, RAM, host plus file, combined
+and combined plus file. Each profile starts a fresh worker and directory.
+Run A, A, B, A, B, C, D, A, then restart for A and an extension of A.
+A one-character warmup precedes each stream. Use local `TMPDIR` for
+disposable stores. The runner expects two RAM slots, eight file slots,
+greedy FP16 KV, 512-token chunks, 4,096 positions and no MTP or indexer.
+It rejects wrong READY counts, absent disk recovery, unstable cold
+outputs and differing TOKEN pieces. These pieces are the bytes exposed
+by the ABI, not numeric token IDs or internal tensor checks.
+
+Only a passing trial prints a JSON line. `begin_us` ends at READY,
+`ttft_us` at the first TOKEN frame, and `request_us` at END. `wall_us`
+includes process startup, warmup and exit. All are client measurements.
+Repeated file reads may use the OS page cache. The simulated run verifies
+the controller and protocol; measure GPU latency separately on hardware.
+
 ## Observe individual save attempts
 
 Add `Q4_SAVE_STATUS=1` to a disk or paged build to emit a line on stderr

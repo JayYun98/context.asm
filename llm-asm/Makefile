@@ -42,9 +42,6 @@ else
 $(error Unknown Q4_PROFILE)
 endif
 ifeq ($(Q4_SAVE_STATUS),1)
-ifeq ($(MODE),ram)
-$(error Q4_SAVE_STATUS=1 requires the disk or paged build)
-endif
 FLAGS += -DQ4_SAVE_STATUS
 TEST := test_save_status.py
 TEST_ARG := $(Q4_PROFILE)

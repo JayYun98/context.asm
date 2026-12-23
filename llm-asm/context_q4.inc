@@ -38,6 +38,9 @@ q4_namespace: db 'llm.asm/db1c051/qwen4/v1'
     times 32-($-q4_namespace) db 0
 %endif
 %ifdef Q4_SAVE_STATUS
+%ifndef Q4_DISK
+%error Q4_SAVE_STATUS requires the disk or paged build
+%endif
 ; Opt-in diagnostic for the single-owner ABI loop. Keep stdout framing intact.
 extern cc_status
 section .data
@@ -99,7 +102,10 @@ q4_save_event:
     ret
 %endif
 section .bss
-q4_enabled: resb 1
+q4_enabled: resb 1                   ; 0 cold, 1 combined, 2 host, 3 VRAM
+%ifdef SERVE_PREFIX
+q4_vram_ok: resb 1
+%endif
 alignb 8
 q4_cache: resq 1
 q4_host: resq 1
@@ -132,8 +138,8 @@ section .text
     add rdi,24
 %endmacro
 q4_init:
-    cmp byte [q4_enabled],1
-    jne .off
+    cmp byte [q4_enabled],0
+    je .off
     cmp byte [is_qwen4],1
     jne .off
 %ifdef SERVE_PREFIX
@@ -233,6 +239,15 @@ q4_init:
     test rax,rax
     jz .off
     mov [q4_capacity],rax
+%ifdef SERVE_PREFIX
+    ; Share all profile checks, but do not reserve host memory or bind
+    ; the directory when measuring just the resident controller.
+    cmp byte [q4_enabled],3
+    jne .host
+    mov byte [q4_vram_ok],1
+    ret
+.host:
+%endif
 
     ; The core owns ordinary DRAM. Only this reusable staging area is
     ; CPU/GPU dual-mapped (NVRM SYSMEM | CPU | LOW_VA | CACHED).
@@ -277,6 +292,12 @@ q4_init:
     call cc_create
 %endif
     mov [q4_cache],rax
+%ifdef SERVE_PREFIX
+    test rax,rax
+    jz .done
+    cmp byte [q4_enabled],1
+    sete byte [q4_vram_ok]
+%endif
 %ifdef Q4_DISK
     test rax,rax
     jz .done

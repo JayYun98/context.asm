@@ -61,6 +61,14 @@ _start:
     mov rax,[rsp+16]
     mov al,[rax]
 %ifdef SERVE_PREFIX
+    cmp al,'H'
+    jne .not_host
+    mov byte [q4_enabled],2
+.not_host:
+    cmp al,'V'
+    jne .not_vram
+    mov byte [q4_enabled],3
+.not_vram:
     cmp al,'q'
     sete [q4_has_indexer]
     cmp al,'v'
