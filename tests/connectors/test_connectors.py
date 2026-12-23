@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from pathlib import Path
+import struct
 import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace as NS
@@ -219,13 +220,15 @@ class Pool:
         self.buffer = torch.arange(512, dtype=self.dtype).reshape(2, 2, 16, 2, 4)
 
     def get_dummy_flat_data_page(self):
-        return torch.zeros(128, dtype=self.dtype)
+        return torch.zeros(2 * self.layer_num * self.page_size * self.head_num * self.head_dim,
+                           dtype=self.dtype)
 
     def get_data_page(self, i):
         return self.buffer[:, :, i:i + 4].flatten()
 
     def set_from_flat_data_page(self, i, page):
-        self.buffer[:, :, i:i + 4].copy_(page.reshape(2, 2, 4, 2, 4))
+        target = self.buffer[:, :, i:i + 4]
+        target.copy_(page.reshape_as(target))
 
 
 class HiCacheTest(Case):
@@ -243,7 +246,9 @@ class HiCacheTest(Case):
         self.keys = [sha256(bytes([i])).hexdigest() for i in range(3)]
 
     def test_bad_config_and_unaligned_pages(self):
-        for option in (dict(domain=""), dict(model_digest="placeholder"), dict(path="relative")):
+        for option in (dict(domain=""), dict(model_digest="placeholder"), dict(path="relative"),
+                       dict(hash_workers=0), dict(hash_workers=True), dict(hash_workers=9),
+                       dict(batch_pages=0), dict(batch_pages=129), dict(batch_pages=False)):
             with self.assertRaises(ValueError):
                 self.backend(**option)
         self.assertEqual(self.db.batch_set_v1(self.keys[:1], torch.arange(1, 5)), [False])
@@ -280,6 +285,140 @@ class HiCacheTest(Case):
         self.assertEqual(self.db.batch_get_v1(self.keys[:1], torch.tensor([12, 13, 15, 14])),
                          [False])
         self.assertEqual(self.pool.get_data_page(12).count_nonzero(), 0)
+
+    def test_v1_advisory_probe_and_checked_fetch(self):
+        db = self.backend(interface_v1=True)
+        a, b, c = self.keys
+        indices = torch.arange(8)
+        self.assertEqual(db.batch_set_v1([a, b], indices), [True, True])
+        first = self.pool.get_data_page(0)
+        # Same size, valid native checksums, wrong connector tag.
+        with db.store.open() as writer:
+            ident = struct.unpack("<8I", bytes.fromhex(b))
+            writer.put(ident, bytes(32 + first.nbytes))
+        self.assertEqual(db.batch_exists([a, b, c], NS()), 2)
+        self.assertEqual(db.batch_exists([a, "bad", b], NS()), 1)
+        self.assertEqual(db.batch_exists([a, b, c]), 1)
+        self.assertFalse(db.exists(b))
+        self.pool.buffer.fill_(-1)
+        self.assertEqual(db.batch_get_v1([a, b], indices, NS()), [True, False])
+        self.assertTrue(torch.equal(self.pool.get_data_page(0), first))
+        self.assertTrue((self.pool.get_data_page(4) == -1).all())
+        db.clear()
+        self.assertEqual(db.batch_exists([a, b], NS()), 0)
+
+    def test_v1_hash_thread_exhaustion(self):
+        pool = Pool()
+        pool.head_dim = 1024
+        pool.buffer = torch.randn(2, 2, 16, 2, pool.head_dim,
+                                  generator=torch.Generator().manual_seed(13)).half()
+        db = self.backend(pool=pool, interface_v1=True, hash_workers=2)
+        expected = pool.buffer.clone()
+        indices, keys = torch.arange(16), self.keys + ["a" * 64]
+        with patch("threading.Thread.start", side_effect=RuntimeError("can't start new thread")):
+            self.assertEqual(db.batch_set_v1(keys, indices), [True] * 4)
+            pool.buffer.zero_()
+            self.assertEqual(db.batch_get_v1(keys, indices), [True] * 4)
+        self.assertTrue(torch.equal(expected, pool.buffer))
+
+        submit = ThreadPoolExecutor.submit
+        calls = 0
+
+        def fail_second(executor, fn, *args):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise RuntimeError("can't start new thread")
+            return submit(executor, fn, *args)
+
+        pool.buffer.zero_()
+        with patch.object(ThreadPoolExecutor, "submit", fail_second):
+            self.assertEqual(db.batch_get_v1(keys, indices), [True] * 4)
+        self.assertEqual(calls, 2)
+        self.assertTrue(torch.equal(expected, pool.buffer))
+
+    def test_large_page_order_and_tag_compatibility(self):
+        pool = Pool()
+        pool.head_dim = 1024
+        pool.buffer = torch.randn(2, 2, 16, 2, pool.head_dim,
+                                  generator=torch.Generator().manual_seed(42)).half()
+        db = self.backend(pool=pool, interface_v1=True, hash_workers=2)
+        keys = self.keys + ["a" * 64]
+        expected = pool.buffer.clone()
+        order = torch.arange(16).reshape(4, 4).flip(0).flatten()
+        self.assertEqual(db.batch_set_v1(keys, order), [True] * 4)
+        # Independent v1 reader: verify the original byte serialization.
+        with Cache.inspect(db.store.path) as reader:
+            for i, key in enumerate(keys):
+                digest = bytes.fromhex(key)
+                raw = pool.get_data_page(12 - i * 4).numpy().tobytes()
+                tag = sha256(reader.domain + digest + raw).digest()
+                ids = struct.unpack("<8I", digest)
+                self.assertEqual(reader.match(ids, exact=True).payload, tag + raw)
+        pool.buffer.zero_()
+        keys[1] = "invalid"
+        self.assertEqual(db.batch_get_v1(keys, order), [True, False, True, True])
+        expected[:, :, 8:12].zero_()
+        self.assertTrue(torch.equal(pool.buffer, expected))
+
+    def test_v1_attention_continuation_after_restart(self):
+        rng = torch.Generator().manual_seed(23)
+        embeddings = torch.randn(64, 8, generator=rng)
+        layers = torch.randn(2, 3, 8, 8, generator=rng) / 3
+        prompt = [9, 19, 6, 8, 4, 3, 21, 20, 12]
+
+        def run(pool, start):
+            tokens = prompt.copy()
+            scores = []
+            for pos in range(start, 16):
+                x = embeddings[tokens[pos]]
+                for layer, w in enumerate(layers):
+                    q, k, v = (w @ x).reshape(3, 2, 4)
+                    pool.buffer[:, layer, pos] = torch.stack([k, v])
+                    keys, values = pool.buffer[:, layer, :pos + 1].float()
+                    weights = ((keys * q).sum(-1) / 2).softmax(0)
+                    x = (weights.unsqueeze(-1) * values).sum(0).flatten()
+                if pos >= 8:
+                    scores.append(embeddings @ x)
+                    tokens.append(int(scores[-1].argmax()))
+            return tokens[len(prompt):], torch.stack(scores)
+
+        expected, logits = run(self.pool, 0)
+        keys, indices = self.keys[:2], torch.arange(8)
+        writer = self.backend(interface_v1=True)
+        self.assertEqual(writer.batch_set_v1(keys, indices), [True, True])
+        fresh = Pool()
+        fresh.buffer.zero_()
+        self.assertFalse(torch.equal(run(fresh, 8)[1], logits))
+        reader = self.backend(interface_v1=True, pool=fresh)
+        self.assertEqual(reader.batch_exists(keys, NS()), 2)
+        self.assertEqual(reader.batch_get_v1(keys, indices), [True, True])
+        got, restored = run(fresh, 8)
+        self.assertEqual(got, expected)
+        self.assertTrue(torch.equal(restored, logits))
+
+    def test_v1_clear_between_probe_and_fetch(self):
+        db = self.backend(interface_v1=True)
+        indices = torch.arange(12)
+        self.assertTrue(all(db.batch_set_v1(self.keys, indices)))
+        self.assertEqual(db.batch_exists(self.keys, NS()), 3)
+        self.backend().clear()
+        self.pool.buffer.fill_(-1)
+        self.assertEqual(db.batch_get_v1(self.keys, indices, NS()), [False] * 3)
+        self.assertTrue((self.pool.buffer == -1).all())
+
+    def test_ordered_updates_across_storage_limit(self):
+        db = self.backend(storage_bytes=2 * 65536, interface_v1=True)
+        a, b, c = self.keys
+        indices = torch.arange(16)
+        self.assertEqual(db.batch_set_v1([a, b, b, c], indices), [True] * 4)
+        self.assertFalse(db.exists(a))
+        self.assertTrue(torch.equal(db.get(b), self.pool.get_data_page(8)))
+        self.assertTrue(torch.equal(db.get(c), self.pool.get_data_page(12)))
+        self.assertEqual(db.batch_set_v1([a, "!", b], torch.arange(12)),
+                         [True, False, True])
+        self.assertTrue(torch.equal(db.get(a), self.pool.get_data_page(0)))
+        self.assertTrue(torch.equal(db.get(b), self.pool.get_data_page(8)))
 
     def test_rank_shape_dtype_domain_and_damaged_record(self):
         key = self.keys[0]

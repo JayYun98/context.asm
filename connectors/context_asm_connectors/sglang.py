@@ -1,5 +1,9 @@
 """SGLang 0.5.6 dynamic HiCache backend."""
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from itertools import chain
 import logging
+import os
 from threading import Lock
 
 import torch
@@ -50,7 +54,46 @@ class ContextAsmStorage(HiCacheStorage):
             raise ValueError("expected flat CPU KV pages")
         self.shape = sample.shape
         self.store = Store(cfg.extra_config, cfg.model_name, layout, sample.nbytes)
+        default_workers = min(4, len(os.sched_getaffinity(0)))
+        self.hash_workers = cfg.extra_config.get("hash_workers", default_workers)
+        if type(self.hash_workers) is not int or not 1 <= self.hash_workers <= 8:
+            raise ValueError("hash_workers must be an integer from 1 to 8")
+        batch_pages = cfg.extra_config.get("batch_pages", 16)
+        if type(batch_pages) is not int or not 1 <= batch_pages <= 128:
+            raise ValueError("batch_pages must be an integer from 1 to 128")
+        self.batch_pages = min(batch_pages, self.store.batch_limit)
         super().register_mem_pool_host(pool)
+
+    def _pipeline(self, fn, pairs, count, writing=False):
+        # Only owned bytes leave the handle's thread. Preserve input order and
+        # bound the number of pages waiting to be verified or published.
+        workers = min(self.hash_workers, count, self.store.batch_limit)
+        if workers < 2 or self.store.size < 65536:
+            for pair in pairs:
+                yield fn(*pair)
+            return
+        pending = deque()
+        depth = min(2 * workers, self.store.batch_limit)
+        if writing and self.batch_pages < count:
+            # Hash the next group while the owner publishes the current one.
+            room = self.store.batch_limit - self.batch_pages
+            depth = max(depth, min(self.batch_pages, room))
+        pairs = iter(pairs)
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            for pair in pairs:
+                try:
+                    pending.append(executor.submit(fn, *pair))
+                except RuntimeError as exc:
+                    # Drain earlier results before retrying this pure hash.
+                    log.warning("HiCache hash worker unavailable; continuing serially: %s", exc)
+                    pairs = chain((pair,), pairs)
+                    break
+                if len(pending) == depth:
+                    yield pending.popleft().result()
+            while pending:
+                yield pending.popleft().result()
+        for pair in pairs:
+            yield fn(*pair)
 
     def _valid(self, tensor):
         return (isinstance(tensor, torch.Tensor) and tensor.device.type == "cpu"
@@ -92,13 +135,18 @@ class ContextAsmStorage(HiCacheStorage):
 
     def _write(self, keys, values):
         result = [False] * len(keys)
+
+        def pages():
+            for i, (key, value) in enumerate(zip(keys, values)):
+                digest = _digest(key)
+                if digest is not None and self._valid(value):
+                    yield digest, tensor_bytes(value)
+                    result[i] = True
+
         try:
             with self.lock, self.store.open() as db:
-                for i, (key, value) in enumerate(zip(keys, values)):
-                    digest = _digest(key)
-                    if digest is not None and self._valid(value):
-                        self.store.put(db, digest, tensor_bytes(value))
-                        result[i] = True
+                records = self._pipeline(self.store.record, pages(), len(keys), writing=True)
+                self.store.write(db, records, self.batch_pages)
         except OSError as exc:
             log.warning("HiCache save failed: %s", exc)
             return [False] * len(keys)
@@ -110,6 +158,10 @@ class ContextAsmStorage(HiCacheStorage):
     def batch_exists(self, keys, extra_info=None):
         try:
             with self.lock, self.store.open() as db:
+                # The v1 controller probes before fetching. Only a checked
+                # fetch counts as a completed page; standalone probes stay strict.
+                if extra_info is not None and self.config.extra_config.get("interface_v1"):
+                    return self.store.prefix(db, map(_digest, keys))
                 for i, key in enumerate(keys):
                     digest = _digest(key)
                     if digest is None or self.store.read(db, digest) is None:
@@ -139,11 +191,23 @@ class ContextAsmStorage(HiCacheStorage):
         offsets = self._offsets(keys, host_indices)
         if offsets is None:
             return [False] * len(keys)
-        pages = self.batch_get(keys)
-        for offset, page in zip(offsets, pages):
-            if page is not None:
-                self.mem_pool_host.set_from_flat_data_page(offset, page)
-        return [page is not None for page in pages]
+
+        def hits(db):
+            for digest in map(_digest, keys):
+                yield digest, None if digest is None else self.store.lookup(db, digest)
+
+        result = [False] * len(keys)
+        try:
+            with self.lock, self.store.open() as db:
+                verified = self._pipeline(self.store.verified, hits(db), len(keys))
+                for i, data in enumerate(verified):
+                    if data is not None:
+                        page = from_bytes(data, self.mem_pool_host.dtype)
+                        self.mem_pool_host.set_from_flat_data_page(offsets[i], page)
+                        result[i] = True
+        except OSError as exc:
+            log.warning("HiCache lookup failed: %s", exc)
+        return result
 
     def batch_set_v1(self, keys, host_indices, extra_info=None):
         offsets = self._offsets(keys, host_indices)
@@ -153,6 +217,5 @@ class ContextAsmStorage(HiCacheStorage):
 
     def clear(self):
         with self.lock, self.store.open() as db:
-            for key, _ in db.entries():
-                db.put(key, b"\x00")
+            self.store.write(db, ((key, b"\x00") for key, _ in db.entries()), self.batch_pages)
         return True

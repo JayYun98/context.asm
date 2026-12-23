@@ -108,9 +108,32 @@ serializes access across backup and prefetch threads. It isolates TP ranks,
 layer ranges, page sizes, layouts, head dimensions and dtypes. MLA requires
 one rank. The split K/V layout is unsupported.
 
-A probe returns the consecutive valid prefix. Fetch verifies each page again.
-Missing pages leave their destinations untouched. A busy store or I/O failure
-can drop a write or cause a miss. Batches commit one page at a time.
+The v1 controller's `batch_exists(keys, extra_info)` checks consecutive
+committed keys and lengths. This is a candidate prefix. A checked fetch
+is still required: it reads each body, checks the native pages and verifies
+the original SHA-256 over the domain, key and KV bytes before copying to
+the host pool. Missing or corrupt pages leave their destinations untouched.
+The controller counts completion only up to the first failure. A standalone
+`exists`, a probe without extra info and flat API probes still read and verify
+the data. A busy store or I/O failure can drop a write or cause a miss.
+
+Two optional keys in the SGLang storage configuration control CPU and
+write cost. They do not change the cache identity.
+
+- `batch_pages` (1–128, default 16) caps the pages published in one
+  [file generation](../docs/paged.md#group-writes). The backend reduces
+  the count to fit the slot, storage and 128 MiB group limits. A repeated
+  key starts a new group. An error can leave earlier groups committed.
+  Set 1 for individual writes. An older ABI 1 library uses individual
+  writes automatically. Upgrade all readers **before** enabling groups
+  on an existing store; [downgrade may require repacking](../docs/paged.md#storage-format-and-recovery).
+- `hash_workers` (1–8, default up to four allowed CPUs) bounds the
+  parallel SHA-256 work on pages of at least 64 KiB. The owning thread
+  handles tensors and the native cache. It can publish a group while
+  workers hash the next one. If it cannot start a worker, it finishes
+  the batch serially. Use 1 on a CPU-constrained server. Both
+  settings affect temporary memory; each pending record holds a page.
+
 `clear()` replaces records in this identity with invalid markers. It does
 not erase files or clear the engine's GPU and host caches.
 
