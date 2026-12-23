@@ -407,6 +407,53 @@ class HiCacheTest(Case):
         self.assertEqual(db.batch_get_v1(self.keys, indices, NS()), [False] * 3)
         self.assertTrue((self.pool.buffer == -1).all())
 
+    def test_page_first_planes_reorder_overwrite_and_reject(self):
+        pool = Pool()
+        pool.layout = "page_first"
+        pool.dtype = torch.bfloat16
+        pool.kv_buffer = torch.arange(512).reshape(2, 16, 2, 2, 4).to(pool.dtype)
+        pool.get_data_page = lambda i: self.fail("unexpected flat snapshot")
+        pool.set_from_flat_data_page = lambda i, data: self.fail("unexpected flat restore")
+        db = self.backend(pool=pool, interface_v1=True)
+        a, b, _ = self.keys
+        indices = torch.arange(16).reshape(4, 4)
+        order = indices[[3, 1, 0]].flatten()
+        self.assertEqual(db.batch_set_v1(self.keys, order), [True] * 3)
+        self.assertTrue(torch.equal(db.get(a), pool.kv_buffer[:, 12:16].flatten()))
+        pool.kv_buffer[:, 12:16].neg_()
+        self.assertEqual(db.batch_set_v1([a], indices[3]), [True])
+        saved = pool.kv_buffer
+        pool.kv_buffer = torch.full_like(saved, -1)
+        with db.store.open() as cache:
+            cache.put(struct.unpack("<8I", bytes.fromhex(b)), bytes(db.store.size + 32))
+        dest = indices[[2, 0, 3]].flatten()
+        self.assertEqual(db.batch_get_v1(self.keys, dest), [True, False, True])
+        self.assertTrue(torch.equal(pool.kv_buffer[:, 8:12], saved[:, 12:16]))
+        self.assertTrue(torch.equal(pool.kv_buffer[:, 12:16], saved[:, :4]))
+        self.assertTrue((pool.kv_buffer[:, :8] == -1).all())
+        self.assertEqual(db.batch_set_v1([b], indices[2]), [True])
+        self.assertTrue(torch.equal(db.get(b), saved[:, 12:16].flatten()))
+
+    def test_page_first_strided_pool_uses_page_accessors(self):
+        pool = Pool()
+        pool.layout = "page_first"
+        backing = torch.arange(1024, dtype=pool.dtype).reshape(2, 16, 2, 2, 8)
+        pool.kv_buffer = backing[..., ::2]
+        pool.get_data_page = lambda i: pool.kv_buffer[:, i:i + 4].contiguous().flatten()
+
+        def restore(i, page):
+            dst = pool.kv_buffer[:, i:i + 4]
+            dst.copy_(page.reshape_as(dst))
+
+        pool.set_from_flat_data_page = restore
+        indices = torch.arange(12)
+        before = backing.clone()
+        db = self.backend(pool=pool, interface_v1=True)
+        self.assertTrue(all(db.batch_set_v1(self.keys, indices)))
+        pool.kv_buffer[:, :12].zero_()
+        self.assertTrue(all(db.batch_get_v1(self.keys, indices)))
+        self.assertTrue(torch.equal(backing, before))
+
     def test_ordered_updates_across_storage_limit(self):
         db = self.backend(storage_bytes=2 * 65536, interface_v1=True)
         a, b, c = self.keys

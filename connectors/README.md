@@ -102,11 +102,18 @@ python -m sglang.launch_server --model-path /srv/models/llama \
 ```
 
 The [dynamic backend](https://github.com/sgl-project/sglang/blob/v0.5.6/python/sglang/srt/mem_cache/storage/backend_factory.py)
-uses the host pool's page methods. Set `interface_v1` to false to use the flat
+uses the host pool's pages. Set `interface_v1` to false to use the flat
 tensor API. Each call opens and closes a cache on its own thread. The backend
 serializes access across backup and prefetch threads. It isolates TP ranks,
 layer ranges, page sizes, layouts, head dimensions and dtypes. MLA requires
 one rank. The split K/V layout is unsupported.
+
+For contiguous MHA `page_first` CPU pools, the v1 calls view K and V as
+two byte ranges per page. Backup takes one immutable snapshot before
+handing it to a hash worker. Restore copies verified bytes to the requested
+K and V ranges. Other layouts and strided buffers use the pool's page
+methods. Both paths use the same record bytes for a given layout. Changing
+the layout selects a different cache domain.
 
 The v1 controller's `batch_exists(keys, extra_info)` checks consecutive
 committed keys and lengths. This is a candidate prefix. A checked fetch
@@ -127,8 +134,11 @@ write cost. They do not change the cache identity.
   Set 1 for individual writes. An older ABI 1 library uses individual
   writes automatically. Upgrade all readers **before** enabling groups
   on an existing store; [downgrade may require repacking](../docs/paged.md#storage-format-and-recovery).
-- `hash_workers` (1–8, default up to four allowed CPUs) bounds the
-  parallel SHA-256 work on pages of at least 64 KiB. The owning thread
+- `hash_workers` (1–8) bounds parallel SHA-256 work on pages of at least
+  64 KiB. For v1 MHA `page_first` with at least four CPUs in the affinity
+  mask, the default is one less than the CPU count, capped at five.
+  Other configurations default to the CPU count capped at four. This
+  setting does not pin threads or account for CPU quotas. The owning thread
   handles tensors and the native cache. It can publish a group while
   workers hash the next one. If it cannot start a worker, it finishes
   the batch serially. Use 1 on a CPU-constrained server. Both

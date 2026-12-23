@@ -54,7 +54,11 @@ class ContextAsmStorage(HiCacheStorage):
             raise ValueError("expected flat CPU KV pages")
         self.shape = sample.shape
         self.store = Store(cfg.extra_config, cfg.model_name, layout, sample.nbytes)
-        default_workers = min(4, len(os.sched_getaffinity(0)))
+        cpus = len(os.sched_getaffinity(0))
+        default_workers = min(4, cpus)
+        if (cpus >= 4 and cfg.extra_config.get("interface_v1")
+                and not cfg.is_mla_model and pool.layout == "page_first"):
+            default_workers = min(5, cpus - 1)
         self.hash_workers = cfg.extra_config.get("hash_workers", default_workers)
         if type(self.hash_workers) is not int or not 1 <= self.hash_workers <= 8:
             raise ValueError("hash_workers must be an integer from 1 to 8")
@@ -133,15 +137,26 @@ class ContextAsmStorage(HiCacheStorage):
             return False
         return all(self._write(keys, values))
 
-    def _write(self, keys, values):
+    def _write(self, keys, values, *, host_offsets=False):
         result = [False] * len(keys)
 
         def pages():
+            pool = self.mem_pool_host
+            planes = self._page_planes() if host_offsets else None
             for i, (key, value) in enumerate(zip(keys, values)):
                 digest = _digest(key)
-                if digest is not None and self._valid(value):
-                    yield digest, tensor_bytes(value)
-                    result[i] = True
+                if digest is None:
+                    continue
+                if planes is not None:
+                    data = b"".join(planes[:, value // pool.page_size])
+                else:
+                    if host_offsets:
+                        value = pool.get_data_page(value)
+                    if not self._valid(value):
+                        continue
+                    data = tensor_bytes(value)
+                yield digest, data
+                result[i] = True
 
         try:
             with self.lock, self.store.open() as db:
@@ -186,6 +201,20 @@ class ContextAsmStorage(HiCacheStorage):
             offsets.append(start)
         return offsets if len(set(offsets)) == len(keys) else None
 
+    def _page_planes(self):
+        """View this batch's MHA host storage as [K/V, page, byte]."""
+        pool = self.mem_pool_host
+        if self.config.is_mla_model or pool.layout != "page_first":
+            return None
+        buf = getattr(pool, "kv_buffer", None)
+        if (not isinstance(buf, torch.Tensor) or buf.dtype != pool.dtype
+                or buf.device.type != "cpu" or buf.requires_grad or not buf.is_contiguous()
+                or buf.shape != (2, pool.size, pool.layer_num, pool.head_num, pool.head_dim)
+                or buf.stride(-1) != 1 or buf.is_neg() or pool.size % pool.page_size):
+            return None
+        return buf.view(torch.uint8).numpy().reshape(2, pool.size // pool.page_size,
+                                                     self.store.size // 2)
+
     @torch.inference_mode()
     def batch_get_v1(self, keys, host_indices, extra_info=None):
         offsets = self._offsets(keys, host_indices)
@@ -199,12 +228,18 @@ class ContextAsmStorage(HiCacheStorage):
         result = [False] * len(keys)
         try:
             with self.lock, self.store.open() as db:
+                planes = self._page_planes()
                 verified = self._pipeline(self.store.verified, hits(db), len(keys))
                 for i, data in enumerate(verified):
-                    if data is not None:
+                    if data is None:
+                        continue
+                    if planes is None:
                         page = from_bytes(data, self.mem_pool_host.dtype)
                         self.mem_pool_host.set_from_flat_data_page(offsets[i], page)
-                        result[i] = True
+                    else:
+                        dest = planes[:, offsets[i] // self.mem_pool_host.page_size]
+                        dest[:] = data.cast("B", shape=dest.shape)
+                    result[i] = True
         except OSError as exc:
             log.warning("HiCache lookup failed: %s", exc)
         return result
@@ -213,7 +248,7 @@ class ContextAsmStorage(HiCacheStorage):
         offsets = self._offsets(keys, host_indices)
         if offsets is None:
             return [False] * len(keys)
-        return self._write(keys, (self.mem_pool_host.get_data_page(i) for i in offsets))
+        return self._write(keys, offsets, host_offsets=True)
 
     def clear(self):
         with self.lock, self.store.open() as db:

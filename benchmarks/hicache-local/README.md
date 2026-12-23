@@ -1,7 +1,8 @@
 # Replay the SGLang HiCache storage path on a CPU
 
 Use this test to isolate per-page work in a single-node, single-request
-restore. See [measurements](REPORT.md) for results. No server, model
+restore. See the [initial measurements](REPORT.md) and
+[page-first follow-up](PLANES.md) for results. No server, model
 weights, attention kernels, GPU copies or token sampling run in these
 timings. The measured interval ends at the checked host KV buffer.
 
