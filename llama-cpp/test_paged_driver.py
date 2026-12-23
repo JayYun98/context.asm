@@ -75,6 +75,62 @@ class Paged(unittest.TestCase):
             hit, = run(folder, [A], "--paged")
             self.exact(hit, A, "file", self.prefix)
 
+    def test_policy(self):
+        boundary = ["--boundary", "chunk32"]
+        policy = ["--paged", *boundary, "--tier-costs", "1", "3", "1000"]
+        edits = [A, B, A, EXT, A.replace("wooden", "blue"), "Tree " + A]
+        control = run("-", edits, *boundary)
+        with tempfile.TemporaryDirectory() as folder:
+            rows = run(folder, edits, *policy, "--checkpoint-at", "32", "--checkpoint-at", "32",
+                       "--admit", "2", "3", "1")
+            cut = control[0]["target"]
+            self.assertGreater(cut, 32)
+            self.assertEqual(rows[0]["saved_at"], [32, cut])
+            self.assertEqual([r["reused"] for r in rows], [0, 0, cut, cut, 32, 0])
+            for row, ref in zip(rows, control):
+                self.assertEqual(row["ids"], ref["ids"])
+                self.assertEqual(row["plan"]["tokens"], row["reused"])
+                self.assertEqual(row["disk_status"], 0)
+            skip, = run(folder, [A], "--paged", *boundary, "--tier-costs", "1", "9999999", "1")
+            self.assertEqual(skip["ids"], control[0]["ids"])
+            self.assertEqual((skip["reused"], skip["cache"]["read_bytes"], skip["saved_bytes"]),
+                             (0, 0, 0))
+            disk, = run(folder, [A], *policy)
+            self.assertEqual((disk["reused"], disk["source"]), (cut, "file"))
+            self.assertEqual(disk["ids"], control[0]["ids"])
+        with tempfile.TemporaryDirectory() as folder:
+            for args in (["--admit", "0", "0", "0"], ["--admit", "1", "99999999", "0"]):
+                skipped, = run(folder, [A], *policy, *args)
+                self.assertEqual(skipped["skipped_at"], [cut])
+                self.assertEqual(skipped["cache"]["captures"], 0)
+                self.assertEqual(skipped["ids"], control[0]["ids"])
+            for args in (["--checkpoint-at", "31"], ["--tier-costs", "1", "2", "0"],
+                         ["--admit", "1", "2", "3"], ["--checkpoint-at", "32", "--lookahead"]):
+                run(folder, [A], "--paged", *boundary, *args, ok=False)
+            run(folder, [A], "--paged", "--checkpoint-at", "32", ok=False)
+
+    def test_planned_file_rejection(self):
+        boundary = ["--boundary", "chunk32"]
+        flags = ["--paged", *boundary, "--tier-costs", "1", "3", "1000"]
+        ref, = run("-", [A], *boundary, steps=64)
+        with tempfile.TemporaryDirectory() as folder:
+            first, = run(folder, [A], *flags, steps=64)
+            cut = ref["target"]
+            self.assertEqual(first["saved_at"], [cut])
+            with (Path(folder) / "ctx.pages").open("r+b") as f:
+                b = f.read(1)[0]
+                f.seek(0)
+                f.write(bytes([b ^ 1]))
+            repair, = run(folder, [A], *flags, steps=64)
+            self.assertEqual(repair["plan"]["tokens"], cut)
+            self.assertEqual((repair["reused"], repair["restored_bytes"]), (0, 0))
+            self.assertGreater(repair["cache"]["rejected"], 0)
+            self.assertEqual(repair["saved_at"], [cut])
+            restart, = run(folder, [A], *flags, steps=64)
+            self.assertEqual((restart["source"], restart["reused"]), ("file", cut))
+            for row in (first, repair, restart):
+                self.assertEqual(row["ids"], ref["ids"])
+
     def test_overlap(self):
         with tempfile.TemporaryDirectory() as folder:
             a, = run(folder, [A], "--paged")

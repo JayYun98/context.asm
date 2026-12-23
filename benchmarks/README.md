@@ -4,6 +4,7 @@ Pick the question first. **Restart latency** includes loading a new worker. **Pr
 
 | Question | Recorded result | Method and data |
 |---|---|---|
+| Does an earlier cut help after an edit? | 32 extra tokens reused on one edit; 6,400 IDs checked across switches and restarts | [CPU switch trace](switch/REPORT.md) |
 | Does a new worker sample the same continuation? | 7,936 matching IDs, including 3,129 after restart | [CPU generation](sessions/REPORT.md#local-generation) |
 | How much does a second checkpoint write? | 22.24% of the logical state for the long Stories15M run. Mamba wrote 100% in the short test. | [Page reuse](sessions/REPORT.md#what-changed-on-disk) |
 | Can a worker recover after a kill? | The last published generation survived. A separate server slot replay matched 48 IDs. | [Interrupts and server restart](sessions/REPORT.md#interrupts-and-server-restart) |

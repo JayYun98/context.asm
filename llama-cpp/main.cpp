@@ -39,9 +39,14 @@ static json run(llama_context *ctx, llama_batch_ext *batch, store &storage,
     const int64_t prefetched = storage.prefetched;
     storage.prefetched = 0;
     const int64_t wait = waiting ? llama_time_us() - begin : 0;
+    const bool priced = storage.args.costs.token;
+    const bool policy = priced || !storage.args.cuts.empty();
+    const auto plan = priced ? storage.plan(input.data(), n, target) : cc_prefix_plan{};
+    const auto wanted = priced ? int(plan.tokens) : target;
     const auto hit = exact ? context_asm::restore_prompt(ctx, cache, input.data(), n, scores)
-                           : context_asm::restore(ctx, cache, input.data(), target + 1);
+                           : context_asm::restore(ctx, cache, input.data(), wanted + 1, priced);
     const int64_t lookup = llama_time_us() - begin;
+    std::vector<int> saved_at, skipped_at;
     uint64_t saved = 0;
     int64_t disk = 0, capture_us = 0;
     if (!cache) {
@@ -55,15 +60,28 @@ static json run(llama_context *ctx, llama_batch_ext *batch, store &storage,
             disk = cc_status(cache);
         }
     } else {
-        const int prefix = target;
-        if (int(hit.tokens) < prefix) {
-            process(ctx, batch, input.data() + hit.tokens, hit.tokens, prefix - hit.tokens, false);
-            const auto save_start = llama_time_us();
-            saved = context_asm::capture(ctx, cache, input.data(), prefix);
-            capture_us = llama_time_us() - save_start;
-            disk = cc_status(cache);
-        }
-        process(ctx, batch, input.data() + prefix, prefix, n - prefix, true);
+        int position = int(hit.tokens);
+        auto advance = [&](int cut) {
+            if (cut <= position || cut > target) return;
+            process(ctx, batch, input.data() + position, position, cut - position, false);
+            position = cut;
+            const auto start = llama_time_us();
+            const bool retry = (priced && cut == wanted && !hit.tokens) ||
+                               (!priced && hit.from == source::rejected);
+            const auto size = storage.args.admission ? llama_state_seq_get_size(ctx, 0) : 0;
+            if (policy && !storage.admit(input.data(), cut, size, retry)) {
+                skipped_at.push_back(cut);
+            } else {
+                const auto bytes = context_asm::capture(ctx, cache, input.data(), cut);
+                if (policy && bytes) saved_at.push_back(cut);
+                saved += bytes;
+                if (!disk) disk = cc_status(cache);
+            }
+            capture_us += llama_time_us() - start;
+        };
+        for (int cut : storage.args.cuts) advance(cut);
+        advance(target);
+        process(ctx, batch, input.data() + target, target, n - target, true);
     }
 
     const auto submit_start = llama_time_us();
@@ -87,7 +105,7 @@ static json run(llama_context *ctx, llama_batch_ext *batch, store &storage,
     const char *tier = !cache ? "off" : hit.from == source::file ? "file" :
                        hit.from == source::mixed ? "mixed" : hit.from == source::device ? "device" :
                        hit.from == source::ram ? "ram" : hit.from == source::rejected ? "rejected" : "cold";
-    return {{"source", tier}, {"boundary", storage.args.boundary}, {"target", target},
+    json row = {{"source", tier}, {"boundary", storage.args.boundary}, {"target", target},
             {"prompt_tokens", n}, {"reused", hit.tokens},
             {"prefill_tokens", n - hit.tokens}, {"restored_bytes", hit.bytes},
             {"saved_bytes", saved}, {"disk_status", disk}, {"lookup_us", lookup},
@@ -96,6 +114,13 @@ static json run(llama_context *ctx, llama_batch_ext *batch, store &storage,
             {"decode_us", decode}, {"decode_tps", steps > 1 && decode > 0 ?
                 json((steps - 1) * 1e6 / decode) : json(nullptr)},
             {"ttft_us", first}, {"ids", generated}, {"text", text(vocab, generated)}};
+    if (policy) {
+        row["saved_at"] = saved_at;
+        row["skipped_at"] = skipped_at;
+    }
+    if (priced) row["plan"] = {{"tokens", plan.tokens}, {"restore", plan.restore},
+                               {"total", plan.total}, {"cold", plan.cold}};
+    return row;
 }
 
 static void generate(int argc, char **argv) {
@@ -148,6 +173,8 @@ int main(int argc, char **argv) {
                      "          [--paged] [--ram-bytes N] [--storage-bytes N] [--page-bytes N]\n"
                      "          [--record-limit N] [--slots N] [--stats] [--lookahead] [--io auto|worker|ring]\n"
                      "          [--boundary auto|prompt|chunk32]\n"
+                     "          [--checkpoint-at N]... [--tier-costs RAM FILE TOKEN [--admit HITS WRITE RETAIN]]\n"
+                     "Checkpoint policy requires --paged --boundary chunk32 without lookahead.\n"
                      "Named sessions: tools/ctx run MODEL --session NAME --prompt TEXT\n"
                      "One text prompt per line. Use - to disable caching. Lookahead needs a finite batch.\n";
         return argc == 2 && !std::strcmp(argv[1], "--help") ? 0 : 2;

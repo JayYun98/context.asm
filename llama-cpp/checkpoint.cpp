@@ -14,14 +14,16 @@ static source hit_source(cc_cache *cache) {
     }
 }
 
-resume restore(llama_context *ctx, cc_cache *cache, const uint32_t *ids, uint64_t count) {
+resume restore(llama_context *ctx, cc_cache *cache, const uint32_t *ids, uint64_t count,
+               bool exact_cut) {
     if (!supported(ctx)) return {source::rejected, 0, 0};
     auto memory = llama_get_memory(ctx);
     llama_memory_clear(memory, true);
     if (!cache || count < 2 || count > llama_n_ctx_seq(ctx)) return {source::cold, 0, 0};
 
     const void *state = nullptr;
-    const auto hit = cc_borrow(cache, ids, count - 1, &state);
+    const auto read = exact_cut ? cc_borrow_exact : cc_borrow;
+    const auto hit = read(cache, ids, count - 1, &state);
     if (!hit.tokens) return {source::cold, 0, 0};
     const auto from = hit_source(cache);
     if (from == source::rejected) return {from, 0, 0};
