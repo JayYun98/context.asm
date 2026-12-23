@@ -1,0 +1,32 @@
+# make -C llm-asm -f regions.mk [FIXTURE=1] all
+override Q4_PAGED := 1
+override OUT := build/regions$(if $(filter 1,$(FIXTURE)),-fixture)$(if $(filter 1,$(Q4_SAVE_STATUS)),-status)
+override CORE := $(abspath build/q4-regions.o)
+include Makefile
+FLAGS += -DQ4_REGIONS
+
+REGION_FLAGS := -D_GNU_SOURCE -I.. -std=c11 -O3 -Wall -Wextra -Werror -ffreestanding -fno-stack-protector -fno-builtin
+PAGED := ../build/libcontext-paged.a
+
+build/q4-adapter.o: q4_regions.c ../paged.h ../context.h | $(OUT)
+	$(CC) $(REGION_FLAGS) -c $< -o $@
+
+$(CORE): build/q4-adapter.o $(PAGED)
+	$(LD) -r -o $@ $< --whole-archive $(PAGED) --no-whole-archive
+
+.PHONY: test-plan
+test-plan: | $(OUT)
+	$(CC) -I.. -std=c11 -O2 -Wall -Wextra -Werror ../tests/test_q4_region_plan.c -o build/test-q4-plan
+	build/test-q4-plan
+
+ifeq ($(FIXTURE)$(STATUS_SUFFIX),1)
+$(OUT)/probe: $(MOCK) ../tests/q4_region_probe.c ../paged/platform.h
+	$(CC) $(REGION_FLAGS) -c ../tests/q4_region_probe.c -o $@.o
+	$(LD) -static -nostdlib -z noexecstack --wrap=cc_capture_regions -o $@ \
+		$(MOCK).o $@.o build/q4-adapter.o $(PAGED)
+
+.PHONY: test-regions
+test-regions: test-plan test $(OUT)/probe
+	$(MAKE) FIXTURE=1 Q4_PAGED=1 build/paged-fixture/mock
+	cd .. && PYTHONPATH=bindings/python python3 -B tests/test_q4_regions.py -v
+endif

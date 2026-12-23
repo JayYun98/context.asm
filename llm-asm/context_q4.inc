@@ -475,7 +475,18 @@ q4_prefill:
     cmova rdx,[q4_target]
     mov rcx,[q4_host]
     mov r8,[q4_payload]
+%ifdef Q4_REGIONS
+%ifndef Q4_PAGED
+%error Q4_REGIONS requires Q4_PAGED
+%endif
+%ifdef SERVE_PREFIX
+%error Q4_REGIONS requires the legacy controller
+%endif
+    extern q4_region_match
+    call q4_region_match
+%else
     call cc_match
+%endif
     test rax,rax
     jz .miss
     cmp rax,[q4_target]
@@ -534,7 +545,16 @@ q4_prefill:
     mov rdx,[position]
     mov esi,text_ids
     mov rdi,[q4_cache]
+%ifdef Q4_REGIONS
+    extern q4_region_put
+    mov r9,[q4_cached]
+    push qword [nlayer]
+    push q4_regions
+    call q4_region_put
+    add rsp,16
+%else
     call cc_put                     ; a failed save still leaves a valid graph
+%endif
 %ifdef Q4_SAVE_STATUS
     call q4_save_event
 %endif
