@@ -1,0 +1,43 @@
+--- a/main.asm
++++ b/main.asm
+@@ -171,0 +172 @@
++    db '  [--serve-abi --no-mtp --context-cache]',10
+@@ -191,0 +193 @@
++context_opt: db '--context-cache',0
+@@ -265,0 +268 @@
++    OPTION context_opt,.context
+@@ -410,0 +414,3 @@
++.context:
++    mov byte [q4_enabled],1
++    jmp .options
+@@ -604,0 +611 @@
++%include "context_q4.inc"
+--- a/Makefile
++++ b/Makefile
+@@ -65 +65,2 @@
+-$(BUILD)/qwen35: $(OBJS)
++$(BUILD)/main.o: $(CONTEXT_INC)
++$(BUILD)/qwen35: $(OBJS) $(CONTEXT_OBJ)
+--- a/serve_prefix.inc
++++ b/serve_prefix.inc
+@@ -17 +17,2 @@
+-    cmp byte [is_qwen4],0
++    call q4_init
++    cmp qword [q4_cache],0
+@@ -34,0 +36,2 @@
++    cmp dword [temperature],0
++    jne .cold
+@@ -121,0 +125,2 @@
++    ; Both endpoints alias live KV, including on a sampled bypass.
++    mov qword [prefix_count],0
+@@ -123,2 +128,6 @@
+-    call clear_state
+-    xor eax,eax
++    call q4_prefill
++    mov eax,[q4_cached]
++    mov [abi_ready_pay+4],eax
++    cmp dword [temperature],0
++    jne .done
++    jmp .publish
+@@ -129,0 +139 @@
++.publish:
