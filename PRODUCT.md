@@ -62,9 +62,13 @@ only if it was saved, the full prefix matches and its adapter can resume there.
 5. Distinguish RAM acceptance from a durable commit. Check the persistence
    result before promising that a checkpoint will survive a restart.
 
-This is the target policy. The [roadmap](TODO.md) tracks integration by path.
-The [tier API](docs/tiering.md) accepts cost estimates supplied by the caller.
-An estimate is not a hardware measurement. Host storage does not extend the
+On the [llama.cpp CPU path](llama-cpp/README.md#price-restores-and-save-intermediate-cuts),
+a caller can choose safe intermediate cuts and supply prices for the
+[tier planner](docs/tiering.md#choose-a-complete-prefix). On the
+[llm.asm prefix path](llm-asm/README.md#compare-tiers-in-one-prefix-binary),
+the engine checks resident state first and can fall back to host checkpoints.
+That adapter still uses the longest compatible host match. A caller's price
+is an estimate. Host storage does not extend the
 engine's context window or remove the allocation needed for active inference.
 
 ## Choosing an integration
@@ -77,6 +81,17 @@ engine's context window or remove the allocation needed for active inference.
 | Prefix pages managed by vLLM or SGLang | [KV connectors](connectors/README.md), without sampler recovery |
 | Structured ordinary KV with a Rust storage contract | Compare [kvpack production v1](https://github.com/High-Performance-AI-Lab/kvpack/blob/a0452082617e4bdecf5f94c9f53aa43611fb59e0/docs/SUPPORT_MATRIX.md) |
 | Shared cluster pools or bulk transport | Evaluate Mooncake, UMBP or NIXL for the matching layer |
+
+## What the first workload established
+
+On [Stories15M CPU](benchmarks/switch/REPORT.md), one extra checkpoint
+helped a middle edit and did nothing for an early edit. Median generation
+time for ten requests was 1,137 ms with caching off, 684 ms with only the
+last cut and 678 ms with the extra cut. The extra cut increased p95 TTFT.
+[Grouping the writes](benchmarks/switch/REPORT.md#publishing-multiple-cuts-together)
+reduced time spent saving; total generation time improved in just 10 of 18 pairs.
+These results support making placement configurable. They do not measure GPU
+savings. See the [roadmap](TODO.md) for outstanding hardware checks.
 
 ## What would prove the thesis?
 
