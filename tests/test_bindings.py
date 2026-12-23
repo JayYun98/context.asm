@@ -7,6 +7,7 @@ import socket
 import struct
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from context_asm import Cache, Config, Record
 
@@ -19,6 +20,97 @@ PAYLOAD = bytes(range(256)) * 32 + b"\0test"
 
 
 class PythonClient(unittest.TestCase):
+    def test_lazy_sizes_follow_updates_without_the_optional_symbol(self):
+        with tempfile.TemporaryDirectory() as folder, Cache(DOMAIN, folder, CONFIG) as db:
+            with patch.object(db._lib, "cc_key_size", None, create=True):
+                db.put(KEY, b"a")
+                sizes = db.key_sizes([KEY, KEY])
+                self.assertEqual(next(sizes), 1)
+                db.put(KEY, b"ab")
+                self.assertEqual(next(sizes), 2)
+                self.assertEqual(db.metrics()["read_bytes"], 0)
+
+    def test_group_publication_and_rejection(self):
+        with tempfile.TemporaryDirectory() as folder:
+            items = [([1], b"part\0a"), ([2, 3], PAYLOAD)]
+            with Cache(DOMAIN, folder, CONFIG) as cache:
+                cache.put_many(items)
+                with self.assertRaises(ValueError):
+                    cache.put_many([([1], b"changed"), ([4], b"")])
+                with self.assertRaises(OSError) as duplicate:
+                    cache.put_many([([1], b"changed"), ([1], b"other")])
+                self.assertEqual(duplicate.exception.errno, errno.EINVAL)
+                self.assertEqual(cache.match([1]).payload, items[0][1])
+            with Cache.inspect(folder) as reader:
+                self.assertEqual(reader.generation, 1)
+                self.assertEqual(list(reader.key_sizes([[1], [1, 2], [2], [2, 3]])),
+                                 [6, 0, 0, len(PAYLOAD)])
+                self.assertEqual(reader.metrics()["read_bytes"], 0)
+                self.assertEqual({k: reader.match(k).payload for k, _ in reader.entries()},
+                                 {tuple(k): data for k, data in items})
+                with self.assertRaises(OSError) as failure:
+                    reader.put_many(items)
+                self.assertEqual(failure.exception.errno, errno.EROFS)
+
+    def test_group_limits_apply_before_deduplication(self):
+        unit = 1 << 20
+        config = Config(128, 2 * unit, unit, 0, 4 * unit)
+        full = bytes(unit - 84)  # 80-byte record header and one 4-byte ID
+        with tempfile.TemporaryDirectory() as folder:
+            with Cache(DOMAIN, folder, config) as writer:
+                writer.put_many([([i], full) for i in range(128)])
+                self.assertEqual(writer.metrics()["written_bytes"], len(full))
+                for common, last in [(full, full + b"!"), (b"a", bytes(unit + 1))]:
+                    items = [([i], common) for i in range(127)] + [([127], last)]
+                    with self.assertRaises(OSError) as error:
+                        writer.put_many(items)
+                    self.assertEqual(error.exception.errno, errno.ENOSPC)
+            with Cache.inspect(folder) as reader:
+                self.assertEqual(reader.generation, 1)
+                self.assertEqual(reader.match([127], exact=True).payload, full)
+
+    def test_group_shared_and_corrupt_interior_page(self):
+        with tempfile.TemporaryDirectory() as folder:
+            config = Config(4, 32768, 4096, 0, 65536)
+            a, b, c, d = (bytes([i]) * 4096 for i in range(4))
+            items = [([1], a + b + c + d + b"tail"),
+                     ([2], a + b + a + b"other")]
+            with Cache(DOMAIN, folder, config) as writer:
+                writer.put_many(items)
+                self.assertEqual(writer.metrics()["shared_pages"], 3)
+            with Cache.inspect(folder) as reader:
+                for key, data in items:
+                    self.assertEqual(reader.match(key, exact=True).payload, data)
+            with Path(folder, "ctx.pages").open("r+b") as pages:
+                pages.seek(2 * config.page_bytes + 30)
+                pages.write(b"!")
+            with Cache.inspect(folder) as reader:
+                self.assertIsNone(reader.match([1], exact=True))
+                self.assertEqual(reader.match([2], exact=True).payload, items[1][1])
+                self.assertEqual(reader.metrics()["rejected"], 1)
+
+    def test_group_rechecks_owner_after_iterating_keys(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with Cache(DOMAIN, folder, CONFIG) as writer:
+                def closed_key():
+                    writer.close()
+                    yield 1
+
+                with self.assertRaisesRegex(RuntimeError, "cache is closed"):
+                    writer.put_many([(closed_key(), b"data")])
+            self.assertFalse(Path(folder, "ctx.index").exists())
+
+    def test_group_distinguishes_last_token_after_64_equal_bytes(self):
+        prefix = tuple(range(16))
+        first, second = prefix + (0,), prefix + (1 << 24,)
+        with tempfile.TemporaryDirectory() as folder:
+            with Cache(DOMAIN, folder, CONFIG) as writer:
+                writer.put_many([(first, b"a"), (second, b"bb")])
+            with Cache.inspect(folder) as view:
+                self.assertEqual(list(view.key_sizes([first, second, prefix])), [1, 2, 0])
+                self.assertEqual(view.match(first).payload, b"a")
+                self.assertEqual(view.match(second).payload, b"bb")
+
     def test_fork_export_restart(self):
         with tempfile.TemporaryDirectory() as folder:
             with Cache(DOMAIN, folder, CONFIG) as cache:
@@ -82,10 +174,11 @@ class PythonClient(unittest.TestCase):
     def test_fork_never_uses_shadowed_base(self):
         with tempfile.TemporaryDirectory() as folder:
             with Cache(DOMAIN, config=CONFIG) as source, Cache(DOMAIN, folder, CONFIG) as dest:
-                dest.put(KEY, b"old")
+                dest.put(KEY, b"older")
                 source.put(KEY, b"new")
                 dest.import_record(source.export(KEY))
                 self.assertEqual(dest.match(KEY, exact=True).payload, b"new")
+                self.assertEqual(list(dest.key_sizes([KEY])), [5])
                 with self.assertRaises(OSError) as failure:
                     dest.fork(KEY, [9], 4, [(3, b"!")])
                 self.assertEqual(failure.exception.errno, errno.EAGAIN)

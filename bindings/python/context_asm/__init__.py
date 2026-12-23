@@ -196,6 +196,40 @@ class Cache:
             _check(self._lib.cc_status(handle) or -errno.ENOSPC)
         _check(self._lib.cc_status(handle))
 
+    def key_sizes(self, keys):
+        """Yield committed exact sizes (0 = absent) without verifying payloads."""
+        lookup = getattr(self._lib, "cc_key_size", None)
+        revision = None
+        for ids in keys:
+            key = _ids(ids)
+            handle = self._handle()
+            if lookup:
+                yield _check(lookup(handle, N.Span(key, len(key))))
+            else:
+                # ABI 1 increments captures on publication and evictions on
+                # removal. The owner can change the catalog between yields.
+                stats = self.metrics()
+                current = stats["captures"], stats["evictions"]
+                if revision != current:
+                    fallback = dict(self.entries())
+                    revision = current
+                yield fallback.get(tuple(key), 0)
+
+    def put_many(self, items):
+        """Publish a sequence of distinct (IDs, bytes) pairs in one file generation."""
+        if not hasattr(self._lib, "cc_put_many"):
+            raise NotImplementedError("this library lacks cc_put_many")
+        count = _number(len(items), 128, 1)
+        batch = (N.PutItem * count)()
+        for i, (ids, payload) in enumerate(items):
+            key = _ids(ids)
+            _number(80 + 4 * len(key) + len(_data(payload)), self.config.record_limit)
+            # ctypes retains the ID arrays and bytes, including embedded NULs.
+            batch[i] = N.PutItem(N.Span(key, len(key)), payload, len(payload))
+        handle = self._handle()
+        _check(self._lib.cc_put_many(handle, batch, count))
+        _check(self._lib.cc_status(handle))
+
     def match(self, ids, *, exact=False):
         """Find the longest prefix, or require a complete key for saved logits."""
         if type(exact) is not bool:

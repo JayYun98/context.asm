@@ -31,8 +31,15 @@ static inline void copy(void *dst, const void *src, size_t n) {
 }
 
 static inline int equal(const void *a, const void *b, size_t n) {
-    if (!n) return 1;
     unsigned char same;
+    if (n >= 64) {
+        size_t words = n / 8;
+        __asm__ volatile ("repe cmpsq; sete %0" : "=q"(same), "+D"(a), "+S"(b), "+c"(words)
+                          : : "memory", "cc");
+        if (!same) return 0;
+        n %= 8;
+    }
+    if (!n) return 1;
     __asm__ volatile ("repe cmpsb; sete %0" : "=q"(same), "+D"(a), "+S"(b), "+c"(n) : : "memory", "cc");
     return same;
 }

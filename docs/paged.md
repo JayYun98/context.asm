@@ -65,6 +65,8 @@ Call `cc_create_paged` with `cc_options` and a domain. The cache copies both. Th
 |---|---|
 | `cc_bind(c, dirfd, slots)` | Bind an empty handle before the first write. The store opens its own directory descriptor and holds an exclusive, nonblocking lock. `slots` must match the configuration. Check the return and `cc_status`. Passing zero slots drains pending I/O and clears the cache. |
 | `cc_capture`, `cc_put` | Publish a complete key. An attached store writes through to a new catalog generation. Read `cc_status` after admission. Zero RAM is valid with a file store. |
+| `cc_put_many` | Publish 1–128 distinct complete keys in one generation on a writable, bound handle. Keep every key and payload immutable until return. See [group writes](#group-writes). |
+| `cc_key_size` | Find an exact committed key without loading its payload or changing its recency. Returns the byte count, zero for absent or a negative errno. Does not include a staged import or check the page data. |
 | `cc_borrow`, `cc_borrow_exact` | Return one read-only view. A contiguous run already in RAM can be borrowed directly. Other layouts use the assembly buffer. The first call finds the longest saved token prefix. The second requires the full key. Consume the view before another operation. `cc_tier`, `cc_status` and `cc_metrics_read` preserve it. |
 | `cc_fork` | Branch from an exact saved key. Changes must be ordered, disjoint and inside the new length. Growth fills with zeros. The target may equal the source. Branches own their references, so eviction of the parent cannot remove the child. |
 | `cc_submit`, `cc_submit_exact` | Return 1 when a read starts. Return 0 for no cold pages, insufficient RAM for a full hit, unavailable backend or busy cache. The exact variant skips shorter keys. |
@@ -73,6 +75,33 @@ Call `cc_create_paged` with `cc_options` and a domain. The cache copies both. Th
 | `cc_open_catalog`, `cc_key_at` | Open an existing store with a shared read lock. Iterate the committed keys without reading the page file. Each key is borrowed. `cc_destroy` releases the reader. |
 
 A cache has one owner and one pending read. The async path reads absent unique pages into temporary memory. A replacement invalidates the pending read. Completion checks every page before promotion. `CC_IO_AUTO` tries `io_uring` first and can fall back to a local worker. Check `ring_error`, `ring_reads` and `worker_reads`. `cc_prefetch` issues a kernel readahead hint only. These calls use file descriptors. A hit can come from the filesystem cache.
+
+## Group writes
+
+`cc_put_many` and `cc_key_size` are additional symbols in the paged library.
+Existing ABI 1 callers still use the same structs and entry points. With an
+older shared object, Python's `key_sizes` enumerates the catalog instead;
+`put_many` raises `NotImplementedError`.
+
+```python
+with Cache(domain, directory, config) as db:
+    db.put_many([([1], b"one"), ([2, 3], b"two")])
+    assert list(db.key_sizes([[1], [2], [2, 3]])) == [3, 0, 3]
+    assert db.match([2, 3], exact=True).payload == b"two"
+```
+
+Each record must fit `record_limit`, including the 80-byte header and four
+bytes per token ID. The sum of record sizes and the sum of page-rounded
+payloads must each fit 128 MiB. All incoming keys must fit together within
+the slot and live page budgets. The store evicts older keys as needed,
+retains shared pages and counts one capture per incoming key.
+
+A negative return leaves the committed set intact. Split an oversized
+group on `-ENOSPC`; duplicate keys are invalid. On zero, check `cc_status`:
+a directory sync error after rename leaves the whole generation visible
+with uncertain durability. Close and reopen before writing again. Python
+raises `OSError` for either kind of I/O error. Successful groups before
+a later failure remain committed.
 
 ## Place pages across tiers
 
@@ -88,7 +117,7 @@ Register `cc_device` with `cc_set_device`. The engine owns a contiguous buffer, 
 
 Page sizes are powers of two from 4 KiB through 1 MiB. The final short page occupies a full slot. The effective RAM and storage limits round down to whole pages and cannot exceed `slots × ceil(record_limit / page_bytes)` pages. A write that exceeds one store's capacity fails. Otherwise, the least recently used checkpoints leave the index until both slot and page budgets fit. The device mirror does not add capacity for committed keys.
 
-`cc_metrics_read` reports logical payload bytes, physical page counts and retained capacity. Those numbers exclude the model, keys, index, assembly scratch, transient writes, pending read buffer and kernel page cache. Zero retained RAM still needs memory to assemble a contiguous checkpoint. The file budget counts **live unique pages**. Leave room for a replacement record and the catalogs. The sparse file can keep its high water mark when the filesystem does not release holes.
+`cc_metrics_read` reports logical payload bytes, physical page counts and retained capacity. Those numbers exclude the model, keys, index, assembly scratch, transient writes, pending read buffer and kernel page cache. Zero retained RAM still needs memory to assemble a contiguous checkpoint. The file budget counts **live unique pages**. Leave room for the catalogs, one page-rounded maximum record, and up to the smaller of 128 MiB and the effective storage limit for group replacement. The sparse file can keep its high water mark when the filesystem does not release holes.
 
 ## Inspect and migrate
 
@@ -130,6 +159,14 @@ The portable wire and export version remains [CTXASM01](cache.md). The local ind
 
 The catalog has a 256 MiB limit. Its digest uses the v1 checksum with the digest field skipped. The page hash is [defined in NASM](../paged/pages.asm). Both detect corruption. Neither authenticates the source.
 
+Upgrade readers before enabling grouped writes. The layout and portable
+records are unchanged, and a new reader accepts old catalogs. A full store
+may use larger extent numbers while replacing several keys together.
+Old readers can reject these generations with `EBADMSG`. To downgrade,
+stop writers, use the **new** `tools/ctx migrate` to create a fresh paged
+directory with the same four settings, then verify it with the old reader.
+Switching back to individual writes alone does not repack existing extents.
+
 The writer syncs new extents before it syncs and renames the next catalog. It syncs the directory before reusing retired extents. Failure after rename leaves durability uncertain. Check `cc_status`, close the handle and reopen before another write. A directory lock keeps other page writers out. The store does not support a shared filesystem that ignores the required locks or sync operations.
 
-Use `make test-paged` for the [fault tests](../tests/test_paged_crash.c). The tests interrupt replacement at six write, sync and rename points, then reopen and write another checkpoint. They exercise process death and I/O failure, not physical power loss.
+Use `make test-paged` for the [fault tests](../tests/test_paged_crash.c). The tests interrupt individual and grouped writes during data transfer, sync and catalog replacement, then reopen and write another checkpoint. They exercise process death and I/O failure, not physical power loss.

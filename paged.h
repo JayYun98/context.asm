@@ -26,6 +26,20 @@ enum { CC_DEVICE = 3, CC_MIXED = 4 };
 uint32_t cc_paged_abi_version(void);
 cc_cache *cc_create_paged(const cc_options *, const uint8_t domain[CC_DOMAIN_BYTES]);
 
+typedef struct {
+    cc_span key;
+    const void *data;
+    uint64_t bytes;
+} cc_put_item;
+
+/* Publish 1..128 distinct keys together in a bound writable store.
+   Keep keys and payloads valid and immutable until this call returns.
+   Both the sum of record sizes and the page-rounded payloads must fit
+   128 MiB. -ENOSPC means split the group. A negative errno publishes
+   nothing. On zero, check cc_status for directory sync failure as for
+   cc_put: the whole group is visible but durability may be uncertain. */
+int64_t cc_put_many(cc_cache *, const cc_put_item *, uint64_t count);
+
 /* As cc_submit, but only for an exact page-store key. Pair this with
    cc_borrow_exact when shorter prefixes cannot resume an engine. */
 uint64_t cc_submit_exact(cc_cache *, const uint32_t *ids, uint64_t count);
@@ -131,6 +145,10 @@ int64_t cc_open_catalog(int dirfd, cc_catalog *info, cc_cache **reader);
 /* Enumerate committed keys in catalog order, excluding staged imports.
    The span is borrowed; copy the IDs before modifying the store. */
 int64_t cc_key_at(cc_cache *, uint64_t index, cc_span *key, uint64_t *bytes);
+
+/* Exact committed payload length, zero for absent, negative errno for
+   invalid input. Like cc_key_at this consults metadata only. */
+int64_t cc_key_size(cc_cache *, cc_span key);
 
 #ifdef __cplusplus
 }

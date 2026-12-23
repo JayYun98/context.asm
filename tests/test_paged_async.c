@@ -68,6 +68,17 @@ static void check(uint64_t mode) {
     assert(!cc_complete(c, 1) && stats(c).discarded == 1);
     assert(cc_borrow(c, key, 3, &payload).bytes == BYTES && !memcmp(data, payload, BYTES));
     assert(!cc_destroy(c));
+
+    c = attached(fd);
+    assert(cc_submit_exact(c, key, 2));
+    data[2 * PAGE] ^= 1;
+    cc_put_item group[] = {{{key, 2}, data, BYTES}, {{key + 2, 1}, data, PAGE}};
+    assert(!cc_put_many(c, group, 2) && !cc_status(c));
+    assert(!cc_complete(c, 1) && stats(c).discarded == 1);
+    assert(cc_borrow_exact(c, key, 2, &payload).bytes == BYTES && !memcmp(data, payload, BYTES));
+    assert(cc_borrow_exact(c, key + 2, 1, &payload).bytes == PAGE && !memcmp(data, payload, PAGE));
+    assert(!cc_destroy(c));
+
     c = attached(fd);
     assert(cc_submit_exact(c, key, 2));
     assert(cc_bind(c, 0, 0) && !cc_complete(c, 1));
