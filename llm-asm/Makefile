@@ -27,7 +27,7 @@ endif
 Q4_SLOTS ?= 2
 TEST_ARG := $(Q4_SLOTS)
 UPSTREAM := build/upstream-prefix
-OUT := build/prefix-$(MODE)-$(Q4_SLOTS)$(STATUS_SUFFIX)
+OUT := build/prefix-$(MODE)-$(Q4_SLOTS)$(STATUS_SUFFIX)$(if $(filter 1,$(Q4_QSA)),-qsa)$(if $(filter 1,$(Q4_AUDIT)),-audit)
 FLAGS += -DSERVE_PREFIX -DQ4_SLOTS=$(Q4_SLOTS) -I$(CURDIR)/ -I$(abspath $(OUT))/
 TEST := test_prefix.py
 ifeq ($(MODE),disk)
@@ -40,6 +40,24 @@ FLAGS += -I$(CURDIR)/
 endif
 else
 $(error Unknown Q4_PROFILE)
+endif
+ifeq ($(Q4_QSA),1)
+ifneq ($(Q4_PROFILE),prefix)
+$(error Q4_QSA requires Q4_PROFILE=prefix)
+endif
+FLAGS += -DQ4_QSA
+endif
+ifeq ($(Q4_AUDIT),1)
+ifneq ($(Q4_PROFILE),prefix)
+$(error Q4_AUDIT requires Q4_PROFILE=prefix)
+endif
+ifeq ($(MODE),ram)
+$(error Q4_AUDIT requires a disk or fixture build)
+endif
+ifeq ($(Q4_SAVE_STATUS),1)
+$(error Q4_AUDIT and Q4_SAVE_STATUS are separate diagnostics)
+endif
+FLAGS += -DQ4_AUDIT
 endif
 ifeq ($(Q4_SAVE_STATUS),1)
 FLAGS += -DQ4_SAVE_STATUS
@@ -78,7 +96,11 @@ $(MOCK): mock.asm mock_prefix.inc $(DEPS) $(CORE) $(DOMAIN) | $(OUT)
 	ld -static -nostdlib -z noexecstack -o $@ $@.o $(CORE)
 
 test: $(MOCK)
+ifeq ($(Q4_AUDIT),1)
+	python3 -B ../tests/qwen4_switch.py $(MOCK) --mock --audit --steps 3 > $(OUT)/audit.jsonl
+else
 	python3 -B $(TEST) $(MOCK) $(MODE) $(TEST_ARG)
+endif
 
 .PHONY: test-disk test-replay test-paged
 test-disk:

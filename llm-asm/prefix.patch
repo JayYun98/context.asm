@@ -55,3 +55,11 @@
 +    jmp .publish
 @@ -129,0 +139 @@
 +.publish:
+--- a/serve_abi.inc
++++ b/serve_abi.inc
+@@ -273 +273,4 @@
+-.no_hist:
++.no_hist:
++%ifdef Q4_AUDIT
++    call    q4_audit_word
++%endif

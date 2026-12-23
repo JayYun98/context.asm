@@ -217,12 +217,25 @@ install:
     mov r13,rsi
     lea rsi,[r13+Record_size]
     mov rdx,[r13+Record.count]
+    call select_slot
+    mov rdi,rax
+    mov rsi,r13
+    mov rcx,[rsi+Record.size]
+    rep movsb
+    call publish_slot
+    leave_fn
+
+; r12=ordinary cache, rsi=IDs, rdx=count. Return the replacement address
+; without touching the existing record. find_ram preserves rdx.
+select_slot:
+    sub rsp,8
+    mov rdi,r12
     call find_ram
+    add rsp,8
     test rax,rax
     jz .victim
-    mov rcx,[r13+Record.count]
-    cmp [rax+Record.count],rcx
-    je .copy
+    cmp [rax+Record.count],rdx
+    je .done
 .victim:
     lea rax,[r12+FIRST]
     mov rdi,rax
@@ -233,16 +246,16 @@ install:
     add rdi,[r12+Cache.stride]
     cmp rdi,[r12+Cache.scratch]
     jb .loop
-.copy:
-    mov rdi,rax
-    mov rsi,r13
-    mov rcx,[rsi+Record.size]
-    rep movsb
+.done:
+    ret
+
+; r12=ordinary cache, rax=complete sealed record in a RAM slot.
+publish_slot:
     mov qword [r12+Cache.stale],1
     inc qword [r12+Cache.clock]
     mov rdx,[r12+Cache.clock]
     mov [rax-8],rdx
-    leave_fn
+    ret
 
 cc_capture:
     test r9,r9
@@ -265,6 +278,31 @@ save_record:
     mov r12,rdi
     mov r13,[r12+Cache.scratch]
     mov r14,r9
+    ; Direct put has no fallible callback after validation. Keep scratch for
+    ; paged/callback writes and when an input points into the cache arena.
+    test r14,r14
+    jnz .prepare
+    cmp qword [r12+Cache.pager],0
+    jne .prepare
+    mov r10,rsi
+    sub r10,r12
+    cmp r10,[r12+Cache.size]
+    jb .prepare
+    mov r10,rcx
+    sub r10,r12
+    cmp r10,[r12+Cache.size]
+    jb .prepare
+    push rax
+    push rsi
+    push rcx
+    push r8
+    call select_slot
+    mov r13,rax
+    pop r8
+    pop rcx
+    pop rsi
+    pop rax
+.prepare:
     mov r9,MAGIC
     mov [r13+Record.magic],r9
     mov [r13+Record.size],rax
@@ -292,6 +330,19 @@ save_record:
     jne .cancel
     jmp .publish
 .copy:
+    ; On a direct put with a word-aligned payload, seal the external
+    ; bytes while copying them. Do not rescan a large, just-written slot.
+    cmp r13,[r12+Cache.scratch]
+    je .plain
+    cmp r8,4096
+    jb .plain
+    test byte [r13+Record.count],1
+    jnz .plain
+    mov r10,rdi
+    mov rdi,r13
+    call digest_copy
+    jmp .sealed
+.plain:
     mov rsi,r11
     mov rcx,r8
     rep movsb
@@ -307,10 +358,18 @@ save_record:
 .ordinary:
     mov rdi,r13
     call digest
+.sealed:
     mov [r13+Record.digest],rax
+    cmp r13,[r12+Cache.scratch]
+    je .staged
+    mov rax,r13
+    call publish_slot
+    jmp .admitted
+.staged:
     mov rdi,r12
     mov rsi,r13
     call install
+.admitted:
     mov qword [r12+Cache.status],0
     cmp qword [r12+Cache.files],0
     je .done

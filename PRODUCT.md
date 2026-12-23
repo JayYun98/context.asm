@@ -93,6 +93,13 @@ reduced time spent saving; total generation time improved in just 10 of 18 pairs
 These results support making placement configurable. They do not measure GPU
 savings. See the [roadmap](TODO.md) for outstanding hardware checks.
 
+In the [six-mode RTX 4090 trace](benchmarks/qwen4/SWITCH.md), resident reuse
+already served an immediate repeat in 0.80 ms. Keeping two host checkpoints
+behind it reduced the return after B from 147.87 to 51.38 ms. The ten TTFTs
+summed to 1.226 s instead of 1.348 s, but the first request was slower and
+the two-worker wall times were close. Prefer the resident path when returns
+after displacement are rare.
+
 ## What would prove the thesis?
 
 Compare cold, native-only, RAM, file and combined paths under the same GPU budget.

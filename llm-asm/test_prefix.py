@@ -69,6 +69,17 @@ if mode.startswith("disk"):
         check([(a, 8)], "Host", folder)
 long = b"x" * 2052
 check([(a, 0), (a, 0), (long, 0), (long, 0)], "qsa")
+if "-qsa" in Path(exe).parent.name:
+    check([(a, 0), (a, 0)], "Unaligned")
+    for n in (2051, 2052, 2053, 2561):
+        prompt = b"x" * n
+        cut = (n - 1) // 4 * 4
+        check([(prompt, 0), (b, 0), (prompt, cut if aba_hit else 0), (prompt, n)], "Indexed")
+        if mode.startswith("disk"):
+            with tempfile.TemporaryDirectory(dir="build") as folder:
+                check([(prompt, 0)], "Indexed", folder)
+                check([(prompt, cut)], "Indexed", folder)
+                check([(prompt, 0)], "Host", folder)
 print("Prefix ABI OK: cold, A/B/A, VRAM leaf and parent, invalidation, FP16/32, sampling, MTP, QSA")
 
 if mode.startswith("disk"):

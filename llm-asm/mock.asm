@@ -71,6 +71,19 @@ _start:
 .not_vram:
     cmp al,'q'
     sete [q4_has_indexer]
+%ifdef Q4_QSA
+%ifndef Q4_AUDIT
+    cmp al,'I'
+    je .index
+    cmp al,'U'
+    jne .index_done
+    mov qword [prefill_limit],2
+.index:
+%endif
+    mov byte [q4_has_indexer],1
+    mov qword [layers+IDX_KK],1
+.index_done:
+%endif
     cmp al,'v'
     sete [fail_vram]
     cmp al,'k'
@@ -240,6 +253,25 @@ pattern:
     not r9b
     lea r11,[values+rdx]
     REGION r11d,r10d,r9b
+%ifdef Q4_QSA
+    cmp qword [layers+IDX_KK],0
+    je .skip_index
+    mov edi,esi
+    shl edi,8
+    add edi,raw
+    REGION edi,256,r9b
+    mov eax,esi
+    and eax,3
+    cmp eax,3
+    jne .skip_index
+    mov edi,esi
+    shr edi,2
+    shl edi,8
+    add edi,pooled
+    not r9b
+    REGION edi,256,r9b
+.skip_index:
+%endif
     add rdx,r10
     inc rsi
     cmp rsi,r8

@@ -67,6 +67,12 @@ def run(cmd, prompts, limit, directory=None, *, allow_full=False, times=None):
                               "ttft_us": (first_ns - start) // 1000,
                               "request_us": (time.monotonic_ns() - start) // 1000})
             results.append((count, cached, pieces))
+        if times is not None:
+            # Sample after the last reply while the worker still owns its mappings.
+            with open(f"/proc/{child.pid}/status") as status:
+                for line in status:
+                    if line.startswith("VmHWM:"):
+                        times[-1]["worker_peak_kib"] = int(line.split()[1])
         child.stdin.close()
         if child.wait(timeout=10):
             raise RuntimeError("engine failed")
