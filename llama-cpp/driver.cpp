@@ -49,6 +49,12 @@ settings::settings(int argc, char **argv) : model(argv[1]), path(argv[2]) {
             costs.token = number(argv[++i]);
             if (!costs.token) throw runtime_error("TOKEN must be positive");
         }
+        else if (flag == "--batch-bytes") {
+            if (++i == argc || batch_bytes) throw runtime_error("expected --batch-bytes N once");
+            batch_bytes = number(argv[i]);
+            if (!batch_bytes || batch_bytes > (128ull << 20))
+                throw runtime_error("--batch-bytes must be in 1..134217728");
+        }
         else if (flag == "--admit") {
             if (i + 3 >= argc || admission) throw runtime_error("expected --admit HITS WRITE RETAIN once");
             admission = true;
@@ -87,6 +93,7 @@ settings::settings(int argc, char **argv) : model(argv[1]), path(argv[2]) {
     if (boundary == "auto") boundary = "prompt";
     std::sort(cuts.begin(), cuts.end());
     cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
+    if (batch_bytes && cuts.empty()) throw runtime_error("--batch-bytes requires --checkpoint-at");
     if (admission && !costs.token) throw runtime_error("--admit requires --tier-costs");
     if ((costs.token || !cuts.empty()) && (!paged || boundary != "chunk32" || lookahead))
         throw runtime_error("checkpoint policy requires --paged --boundary chunk32 without lookahead");
@@ -148,19 +155,6 @@ cc_prefix_plan store::plan(const uint32_t *ids, size_t count, size_t limit) cons
     if (cc_tier_plan_prefix(cache, {ids, count}, limit, 32, &choice) < 0)
         throw runtime_error("cannot plan prefix restore");
     return choice;
-}
-
-bool store::admit(const uint32_t *ids, size_t cut, size_t bytes, bool retry) const {
-    if (!retry && cc_key_size(cache, {ids, cut}) > 0) return false;
-    if (!args.admission) return true;
-    // Estimate a future visit ending at this cut. Exclude a failed cut.
-    const auto best = plan(ids, cut, retry ? cut - 1 : cut);
-    using price = unsigned __int128;
-    const price pages = (bytes + args.options.page_bytes - 1) / args.options.page_bytes;
-    const bool fits = pages * args.options.page_bytes <= args.options.ram_bytes;
-    const price restore = pages * (fits ? args.costs.ram : args.costs.file);
-    if (restore >= best.total) return false;
-    return (best.total - restore) * args.hits > pages * (price(args.write) + args.retain);
 }
 
 size_t store::target(size_t count) const {

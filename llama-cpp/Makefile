@@ -22,7 +22,7 @@ engine:
 	cmake --build "$(LLAMA_BUILD)" --target llama -j $(JOBS)
 	$(MAKE) -C .. paged build/ctx-peer
 
-$(OUT): Makefile main.cpp engine.cpp boundary.cpp session.cpp session.hpp checkpoint.cpp checkpoint.hpp driver.cpp driver.hpp ../context.h ../paged.h ../build/libcontext-paged.a $(LIBS) $(LLAMA_SRC)/vendor/hash/sha256/sha256.c
+$(OUT): Makefile main.cpp engine.cpp boundary.cpp session.cpp session.hpp checkpoint.cpp checkpoint.hpp cuts.hpp driver.cpp driver.hpp ../context.h ../paged.h ../build/libcontext-paged.a $(LIBS) $(LLAMA_SRC)/vendor/hash/sha256/sha256.c
 	$(CC) -O2 -I$(LLAMA_SRC)/vendor/hash -c $(LLAMA_SRC)/vendor/hash/sha256/sha256.c -o ../build/sha256.o
 	$(CXX) -std=c++17 -Wall -Wextra -O2 $(INCLUDES) \
 		-DENGINE_HASH='"$(shell sha256sum $(LIBS) | cut -c1-64 | sha256sum | cut -c1-64)"' \

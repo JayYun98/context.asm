@@ -1,5 +1,6 @@
 #include "checkpoint.hpp"
 #include "driver.hpp"
+#include "cuts.hpp"
 #include "session.hpp"
 #include "llama-cpp.h"
 #include <nlohmann/json.hpp>
@@ -46,7 +47,7 @@ static json run(llama_context *ctx, llama_batch_ext *batch, store &storage,
     const auto hit = exact ? context_asm::restore_prompt(ctx, cache, input.data(), n, scores)
                            : context_asm::restore(ctx, cache, input.data(), wanted + 1, priced);
     const int64_t lookup = llama_time_us() - begin;
-    std::vector<int> saved_at, skipped_at;
+    cut_writer cuts(storage, input.data());
     uint64_t saved = 0;
     int64_t disk = 0, capture_us = 0;
     if (!cache) {
@@ -68,19 +69,18 @@ static json run(llama_context *ctx, llama_batch_ext *batch, store &storage,
             const auto start = llama_time_us();
             const bool retry = (priced && cut == wanted && !hit.tokens) ||
                                (!priced && hit.from == source::rejected);
-            const auto size = storage.args.admission ? llama_state_seq_get_size(ctx, 0) : 0;
-            if (policy && !storage.admit(input.data(), cut, size, retry)) {
-                skipped_at.push_back(cut);
-            } else {
-                const auto bytes = context_asm::capture(ctx, cache, input.data(), cut);
-                if (policy && bytes) saved_at.push_back(cut);
-                saved += bytes;
-                if (!disk) disk = cc_status(cache);
-            }
+            cuts.capture(ctx, cut, retry);
             capture_us += llama_time_us() - start;
         };
         for (int cut : storage.args.cuts) advance(cut);
         advance(target);
+        if (storage.args.batch_bytes && int(hit.tokens) < target) {
+            const auto start = llama_time_us();
+            cuts.flush();
+            capture_us += llama_time_us() - start;
+        }
+        saved = cuts.saved;
+        disk = cuts.status;
         process(ctx, batch, input.data() + target, target, n - target, true);
     }
 
@@ -115,8 +115,9 @@ static json run(llama_context *ctx, llama_batch_ext *batch, store &storage,
                 json((steps - 1) * 1e6 / decode) : json(nullptr)},
             {"ttft_us", first}, {"ids", generated}, {"text", text(vocab, generated)}};
     if (policy) {
-        row["saved_at"] = saved_at;
-        row["skipped_at"] = skipped_at;
+        row["saved_at"] = cuts.accepted;
+        row["skipped_at"] = cuts.skipped;
+        row["publications"] = cuts.publications;
     }
     if (priced) row["plan"] = {{"tokens", plan.tokens}, {"restore", plan.restore},
                                {"total", plan.total}, {"cold", plan.cold}};
@@ -173,7 +174,7 @@ int main(int argc, char **argv) {
                      "          [--paged] [--ram-bytes N] [--storage-bytes N] [--page-bytes N]\n"
                      "          [--record-limit N] [--slots N] [--stats] [--lookahead] [--io auto|worker|ring]\n"
                      "          [--boundary auto|prompt|chunk32]\n"
-                     "          [--checkpoint-at N]... [--tier-costs RAM FILE TOKEN [--admit HITS WRITE RETAIN]]\n"
+                     "          [--checkpoint-at N]... [--batch-bytes N] [--tier-costs RAM FILE TOKEN [--admit HITS WRITE RETAIN]]\n"
                      "Checkpoint policy requires --paged --boundary chunk32 without lookahead.\n"
                      "Named sessions: tools/ctx run MODEL --session NAME --prompt TEXT\n"
                      "One text prompt per line. Use - to disable caching. Lookahead needs a finite batch.\n";

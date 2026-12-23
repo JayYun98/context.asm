@@ -109,6 +109,39 @@ class Paged(unittest.TestCase):
                 run(folder, [A], "--paged", *boundary, *args, ok=False)
             run(folder, [A], "--paged", "--checkpoint-at", "32", ok=False)
 
+    def test_grouped_cuts(self):
+        boundary = ["--boundary", "chunk32"]
+        policy = ["--paged", *boundary, "--checkpoint-at", "32", "--tier-costs", "1", "3", "1000"]
+        batch = ["--batch-bytes", "8388608"]
+        ref, = run("-", [A], *boundary)
+        target = ref["target"]
+        for flags, commits in ((batch, 1), ([*batch, "--slots", "1"], 2),
+                               (["--batch-bytes", "262144"], 2),
+                               ([*batch, "--ram-bytes", "0"], 1)):
+            with self.subTest(flags=flags), tempfile.TemporaryDirectory() as folder:
+                first, = run(folder, [A], *policy, *flags)
+                self.assertEqual(first["saved_at"], [32, target])
+                self.assertEqual(first["publications"], commits)
+                self.assertEqual(first["cache"]["captures"], 2)
+                hit, = run(folder, [A], *policy, *flags)
+                self.assertEqual((hit["source"], hit["reused"]), ("file", target))
+                self.assertEqual(hit["publications"], 0)
+                for row in (first, hit):
+                    self.assertEqual(row["disk_status"], 0)
+                    self.assertEqual(row["ids"], ref["ids"])
+        # Stories: 4 and 14 pages. Against cold both are worth writing;
+        # once 32 is available, 96k of saved prefill cannot pay 105k.
+        for flags in ([], batch):
+            with tempfile.TemporaryDirectory() as folder:
+                priced = [*policy, "--admit", "1", "7500", "0", *flags]
+                first, = run(folder, [A], *priced)
+                self.assertEqual((first["saved_at"], first["skipped_at"]), ([32], [target]))
+                hit, = run(folder, [A], *priced)
+                self.assertEqual((hit["reused"], hit["ids"]), (32, ref["ids"]))
+        with tempfile.TemporaryDirectory() as folder:
+            run(folder, [A], *policy, "--batch-bytes", "134217729", ok=False)
+            run(folder, [A], "--paged", *boundary, *batch, ok=False)
+
     def test_planned_file_rejection(self):
         boundary = ["--boundary", "chunk32"]
         flags = ["--paged", *boundary, "--tier-costs", "1", "3", "1000"]
