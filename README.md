@@ -2,9 +2,11 @@
 
 # context.asm
 
-**A daemonless, zero-dependency checkpoint library for LLM inference.**
+**Keep inference state beyond GPU memory.**
 
-Linux x86-64 · [C ABI v1](context.h) · [Quick start](docs/inside/checkpoints.md#try-it-without-a-model) · [Examples](examples/README.md) · [Documentation](docs/README.md) · [Benchmarks](benchmarks/README.md)
+Your engine defines the state. context.asm manages where it lives.
+
+[Product design](PRODUCT.md) · [Roadmap](TODO.md) · Linux x86-64 · [C ABI v1](context.h) · [Quick start](docs/inside/checkpoints.md#try-it-without-a-model) · [Examples](examples/README.md) · [Documentation](docs/README.md) · [Benchmarks](benchmarks/README.md)
 
 </div>
 
@@ -17,6 +19,8 @@ Linux x86-64 · [C ABI v1](context.h) · [Quick start](docs/inside/checkpoints.m
                       context.asm
           Token prefixes + opaque state bytes
 ```
+
+The native core stores engine-defined checkpoints without a daemon or external runtime dependencies.
 
 | Feature | Description |
 |---|---|
@@ -31,7 +35,8 @@ Linux x86-64 · [C ABI v1](context.h) · [Quick start](docs/inside/checkpoints.m
 | Project | Integration | Storage and transport |
 |---|---|---|
 | **context.asm** | Embedded library for engine-defined checkpoints | RAM, local files, optional GPU pages, TCP or RDMA |
-| [LMCache](https://github.com/LMCache/LMCache) | [KV cache service](https://docs.lmcache.ai/getting_started/quickstart.html) for inference engines | CPU memory, local storage and remote backends |
+| [kvpack](https://github.com/High-Performance-AI-Lab/kvpack) | Rust API for structured state planes | Local packs and handoff |
+| [LMCache](https://github.com/LMCache/LMCache) | [KV cache reuse](https://docs.lmcache.ai/getting_started/quickstart.html) for inference engines | CPU memory, local storage and remote backends |
 | [Mooncake](https://github.com/kvcache-ai/Mooncake) | Distributed object and KV store | Shared pools and a [Transfer Engine](https://kvcache-ai.github.io/Mooncake/design/transfer-engine/) with TCP and RDMA |
 | [AMD MoRI](https://github.com/ROCm/mori) | [UMBP](https://github.com/ROCm/mori/blob/main/src/umbp/doc/design-master-control-plane.md) for keyed blocks, MoRI-IO for transport | Memory and SSD tiers, point-to-point transfers over RDMA |
 
