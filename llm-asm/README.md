@@ -51,6 +51,38 @@ On the host path, each eligible BEGIN looks up the longest complete token prefix
 
 By default the adapter sizes two slots, a scratch record and the CPU-visible DMA buffer from the model and sequence limit. See [capacity and asynchronous prefetch](async.md). A record includes the 80-byte core header, u32 IDs and a payload. The payload starts with position, two PLE predecessor IDs and a runtime profile. Then come each layer's used K and V rows or complete convolution and SSM buffers, followed by all nine PLE history rows. The engine waits for forward completion. Each copy waits for its semaphore. A failed save leaves the live forward state intact. The driver primitive has no recoverable DMA error or timeout result.
 
+## Observe individual save attempts
+
+Add `Q4_SAVE_STATUS=1` to a disk or paged build to emit a line on stderr
+after each host save. The output directory gains a `-status` suffix.
+The ABI stream on stdout is unchanged. Run the [failure and restart
+fixture](test_save_status.py) on either installed revision:
+
+```sh
+make -C llm-asm Q4_SAVE_STATUS=1 test-disk
+make -C llm-asm Q4_SAVE_STATUS=1 test-paged
+make -C llm-asm Q4_PROFILE=prefix Q4_SAVE_STATUS=1 test-disk
+```
+
+The first two commands require the legacy source. The third requires the
+prefix source. Example for request 1 at position 512:
+
+```text
+context.asm save req=0000000000000001 cut=0000000000000200 admitted=1 bound=1 errno=0000000000000000
+```
+
+Read request ID, token position and positive Linux errno as hexadecimal.
+Require all three checks: **admitted=1, bound=1 and errno=0**. Admission
+alone may be RAM only. A failed bind or missing directory yields bound=0.
+After admission, errno is the negated `cc_status`: nonzero means failed or
+uncertain persistence. On rejection (admitted=0) ignore errno: an earlier
+operation's status can still be in the handle. The graph can continue.
+
+Only attempted host writes produce events. Hits, bypasses and missing or
+incomplete diagnostic lines do not confirm any save. Use a writable, drained
+stderr destination. An event reports publication at that instant; later
+eviction remains possible. This records prefill state, not sampler progress.
+
 ## Optional disk build
 
 Generate a dedicated 32-byte binary namespace for one immutable model, tokenizer, PLE shard, engine revision, adapter format and run configuration. For example, on Linux with the model and PLE paths set:

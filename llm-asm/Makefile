@@ -1,4 +1,5 @@
 Q4_PROFILE ?= legacy
+STATUS_SUFFIX := $(if $(filter 1,$(Q4_SAVE_STATUS)),-status)
 UPSTREAM := build/upstream
 TEST := test_abi.py
 CORE := $(abspath ../build/context.o)
@@ -24,21 +25,29 @@ ifneq ($(strip $(SASS_DEFINES) $(GGML_COMMON)),)
 $(error Q4_PROFILE=prefix requires the default SM86 engine)
 endif
 Q4_SLOTS ?= 2
-TEST_SLOTS := $(Q4_SLOTS)
+TEST_ARG := $(Q4_SLOTS)
 UPSTREAM := build/upstream-prefix
-OUT := build/prefix-$(MODE)-$(Q4_SLOTS)
+OUT := build/prefix-$(MODE)-$(Q4_SLOTS)$(STATUS_SUFFIX)
 FLAGS += -DSERVE_PREFIX -DQ4_SLOTS=$(Q4_SLOTS) -I$(CURDIR)/ -I$(abspath $(OUT))/
 TEST := test_prefix.py
 ifeq ($(MODE),disk)
 DOMAIN := $(OUT)/prefix.domain
 endif
 else ifeq ($(Q4_PROFILE),legacy)
-OUT := build/$(MODE)
+OUT := build/$(MODE)$(STATUS_SUFFIX)
 ifneq ($(DOMAIN),)
 FLAGS += -I$(CURDIR)/
 endif
 else
 $(error Unknown Q4_PROFILE)
+endif
+ifeq ($(Q4_SAVE_STATUS),1)
+ifeq ($(MODE),ram)
+$(error Q4_SAVE_STATUS=1 requires the disk or paged build)
+endif
+FLAGS += -DQ4_SAVE_STATUS
+TEST := test_save_status.py
+TEST_ARG := $(Q4_PROFILE)
 endif
 ENGINE := $(UPSTREAM)/00-engine/kernels/sm86/qwen35-moe
 ABI := $(UPSTREAM)/00-engine/runtime/http-server
@@ -72,7 +81,7 @@ $(MOCK): mock.asm mock_prefix.inc $(DEPS) $(CORE) $(DOMAIN) | $(OUT)
 	ld -static -nostdlib -z noexecstack -o $@ $@.o $(CORE)
 
 test: $(MOCK)
-	python3 -B $(TEST) $(MOCK) $(MODE) $(TEST_SLOTS)
+	python3 -B $(TEST) $(MOCK) $(MODE) $(TEST_ARG)
 
 .PHONY: test-disk test-replay test-paged
 test-disk:
