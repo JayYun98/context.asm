@@ -8,6 +8,7 @@ Pick the question first. **Restart latency** includes loading a new worker. **Pr
 | How much does a second checkpoint write? | 22.24% of the logical state for the long Stories15M run. Mamba wrote 100% in the short test. | [Page reuse](sessions/REPORT.md#what-changed-on-disk) |
 | Can a worker recover after a kill? | The last published generation survived. A separate server slot replay matched 48 IDs. | [Interrupts and server restart](sessions/REPORT.md#interrupts-and-server-restart) |
 | Does returning to a prompt skip work? | 38,400 matching IDs over 600 requests with three CPU models | [Prompt replay](prompts/REPORT.md#timed-replays) |
+| How much work does SGLang HiCache repeat? | At 16K the probe reads no KV bodies and backup publishes 64 groups instead of 1,024 single pages | [Local CPU measurements](hicache-local/REPORT.md) · [Replay protocol](hicache-local/README.md) |
 | Can an arbitrary prefix change the answer? | Yes. One early run diverged at ID 60, even without saving state. | [Regression and boundary policy](prompts/REPORT.md#why-exact-prompt-matching-is-the-default) |
 | What happens when RAM fills? | 77 restarts, 10,586 evictions and 1,777,664 matching IDs | [Pressure test](prompts/REPORT.md#checkpoint-churn-and-restarts) |
 | How did the original whole-record cache perform? | Earlier CPU baseline with a different state layout | [ABI 1 measurements](cpu-v1/REPORT.md) |
