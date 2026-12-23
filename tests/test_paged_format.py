@@ -55,6 +55,15 @@ class PageFormat(unittest.TestCase):
         self.assertIn("[libcontext-paged.so.1]", dynamic)
         self.assertNotIn("(NEEDED)", dynamic)
 
+    def test_duplicate_full_key_with_intact_checksum(self):
+        data = bytearray(CATALOG + CATALOG[104:])
+        struct.pack_into("<QQ", data, 8, len(data), 2)
+        with tempfile.TemporaryDirectory() as path:
+            Path(path, "ctx.pages").write_bytes(STATE)
+            Path(path, "ctx.index").write_bytes(seal(data))
+            with self.assertRaises(OSError):
+                Cache.inspect(path)
+
 
 if __name__ == "__main__":
     unittest.main()

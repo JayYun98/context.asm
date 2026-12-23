@@ -80,11 +80,11 @@ int pc_load(Store *s, Page *p) {
     return 0;
 }
 
-void pc_reclaim(Store *s, Page *p) {
+void pc_reclaim(Store *s, Page *p, uint64_t count) {
     if (s->fd < 0 || s->fault) return;
     /* Reuse never depends on hole punching support. */
     os(__NR_fallocate, s->fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE,
-       body(s, p) - s->arena, s->options.page_bytes, 0, 0);
+       body(s, p) - s->arena, count * s->options.page_bytes, 0, 0);
 }
 
 static int load_index(Store *s, const Header *h) {
@@ -94,6 +94,8 @@ static int load_index(Store *s, const Header *h) {
 
     const uint8_t *cur = (const uint8_t *)(h + 1);
     const uint8_t *end = (const uint8_t *)h + h->size;
+    /* At most half full. A hash only selects candidates for full comparison. */
+    uint16_t seen[2 * CC_MAX_SLOTS] = {0};
     for (uint64_t i = 0; i < h->count; ++i) {
         if ((size_t)(end - cur) < sizeof(Key)) return -EBADMSG;
         const Key *key = (const Key *)cur;
@@ -103,11 +105,14 @@ static int load_index(Store *s, const Header *h) {
         const uint64_t pages = pages_for(s, key->bytes);
         uint64_t size = key_bytes(key->count) + pages * sizeof(Ref);
         if ((uint64_t)(end - cur) < size) return -EBADMSG;
-        for (unsigned j = 0; j < i; ++j) {
-            Entry *prev = s->entries[j];
+        unsigned pos = pc_hash(key->ids, key->count * 4) % (2 * CC_MAX_SLOTS);
+        while (seen[pos]) {
+            Entry *prev = s->entries[seen[pos] - 1];
             if (prev->count == key->count && equal(tokens(prev), key->ids, key->count * 4))
                 return -EBADMSG;
+            pos = (pos + 1) % (2 * CC_MAX_SLOTS);
         }
+        seen[pos] = i + 1;
         Entry *e = pc_entry(s, key->ids, key->count, key->bytes);
         if (!e) return -ENOMEM;
         const Ref *refs = (const Ref *)(cur + key_bytes(key->count));
@@ -245,18 +250,21 @@ done:
     return rc;
 }
 
-static int write_data(Store *s, Entry *e) {
-    uint64_t tag = ++s->clock;
+static int write_data(Store *s, Entry **incoming, unsigned count) {
     int dirty = 0;
-    for (uint64_t j = 0; j < e->pages; ++j) {
-        Page *p = e->part[j];
-        if (p->stored || p->seen == tag) continue;
-        if (!p->resident) return -EIO;
-        int rc = transfer(s->fd, body(s, p), p->bytes, body(s, p) - s->arena, 1);
-        if (rc) return rc;
-        s->stats.written_bytes += p->bytes;
-        p->seen = tag;
-        dirty = 1;
+    for (unsigned i = 0; i < count; ++i) {
+        Entry *e = incoming[i];
+        for (uint64_t j = 0; j < e->pages; ++j) {
+            Page *p = e->part[j];
+            if (p->stored || !p->projected) continue;
+            if (!p->resident && !p->staged) return -EIO;
+            const void *src = p->staged ? p->staged : body(s, p);
+            int rc = transfer(s->fd, (void *)src, p->bytes, body(s, p) - s->arena, 1);
+            if (rc) return rc;
+            s->stats.written_bytes += p->bytes;
+            p->projected = 0;
+            dirty = 1;
+        }
     }
     return dirty ? os(__NR_fdatasync, s->fd, 0, 0, 0, 0, 0) : 0;
 }
@@ -283,8 +291,9 @@ static int replace_index(Store *s, Header *h) {
     return 0;
 }
 
-int pc_commit(Store *s, Entry **plan, Entry *incoming) {
+int pc_commit(Store *s, Entry **plan, Entry **incoming, unsigned count) {
     if (s->fault) return s->fault;
+    if (s->generation == UINT64_MAX) return -EOVERFLOW;
     uint64_t n = sizeof(Header);
     for (unsigned i = 0; i < s->options.slots; ++i) {
         Entry *e = plan[i];
@@ -320,12 +329,17 @@ int pc_commit(Store *s, Entry **plan, Entry *incoming) {
         cur += e->pages * sizeof(Ref);
     }
     h->digest = cc_backend_digest((const Record *)h);
-    int rc = incoming ? write_data(s, incoming) : 0;
+    int rc = write_data(s, incoming, count);
     if (!rc) rc = replace_index(s, h);
     release(h, n);
-    if (!rc && incoming) {
-        for (uint64_t i = 0; i < incoming->pages; ++i)
-            incoming->part[i]->stored = 1;
+    if (!rc) {
+        for (unsigned i = 0; i < count; ++i) {
+            Entry *e = incoming[i];
+            for (uint64_t j = 0; j < e->pages; ++j) {
+                e->part[j]->stored = 1;
+                e->part[j]->staged = NULL;
+            }
+        }
     }
     return rc;
 }

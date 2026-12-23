@@ -23,6 +23,10 @@ class Span(C.Structure):
     _fields_ = [("ids", C.POINTER(U32)), ("count", U64)]
 
 
+class PutItem(C.Structure):
+    _fields_ = [("key", Span), ("data", C.c_char_p), ("bytes", U64)]
+
+
 class Result(C.Structure):
     _fields_ = [("tokens", U64), ("bytes", U64)]
 
@@ -68,6 +72,8 @@ def library():
     bind("destroy", I64, Ptr)
     bind("bind", U64, Ptr, U64, U64)
     bind("put", U64, Ptr, Ptr, U64, Ptr, U64)
+    if hasattr(lib, "cc_put_many"):  # Older ABI 1 libraries only have cc_put.
+        bind("put_many", I64, Ptr, C.POINTER(PutItem), U64)
     bind("borrow", Result, Ptr, Ptr, U64, C.POINTER(Ptr))
     bind("borrow_exact", Result, Ptr, Ptr, U64, C.POINTER(Ptr))
     bind("tier", U64, Ptr)
@@ -75,6 +81,8 @@ def library():
     bind("fork", I64, Ptr, Span, Span, U64, C.POINTER(Edit), U64)
     bind("metrics_read", I64, Ptr, C.POINTER(Metrics))
     bind("key_at", I64, Ptr, U64, C.POINTER(Span), C.POINTER(U64))
+    if hasattr(lib, "cc_key_size"):
+        bind("key_size", I64, Ptr, Span)
     bind("export", Result, Ptr, Ptr, U64, Ptr, U64)
     bind("import", U64, Ptr, Ptr, U64)
     bind("flush", I64, Ptr, Ptr, U64)

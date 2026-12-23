@@ -33,11 +33,166 @@ static void read_state(cc_cache *c, const uint32_t *key, int n, const void *want
     assert(stats(c).ram_bytes <= opt.ram_bytes && stats(c).storage_bytes <= opt.storage_bytes);
 }
 
+static void check_full_groups(int dir) {
+    enum { GROUP = 128 };
+    const cc_options opts = {GROUP, P, P, 0, GROUP * P, CC_IO_AUTO};
+    cc_cache *c = cc_create_paged(&opts, domain);
+    assert(c && cc_bind(c, dir, GROUP));
+    uint32_t ids[GROUP];
+    cc_put_item items[GROUP];
+    for (unsigned pass = 0; pass < 3; ++pass) {
+        for (unsigned i = 0; i < GROUP; ++i) {
+            ids[i] = pass * GROUP + i;
+            items[i] = (cc_put_item){{ids + i, 1}, ids + i, sizeof(ids[i])};
+        }
+        assert(!cc_put_many(c, items, GROUP) && !cc_status(c));
+        cc_metrics m = stats(c);
+        assert(m.captures == (pass + 1) * GROUP && m.evictions == pass * GROUP);
+        assert(m.checkpoints == GROUP && !m.ram_bytes && m.storage_bytes == GROUP * P);
+    }
+    assert(!cc_destroy(c));
+    cc_catalog info;
+    assert(!cc_open_catalog(dir, &info, &c) && info.generation == 3 && info.entries == GROUP);
+    for (unsigned i = 0; i < GROUP; ++i) {
+        const void *data;
+        assert(cc_borrow_exact(c, ids + i, 1, &data).bytes == sizeof(ids[i]));
+        assert(!memcmp(data, ids + i, sizeof(ids[i])));
+    }
+    assert(!cc_destroy(c));
+    c = cc_create_paged(&opts, domain);
+    assert(c && cc_bind(c, dir, GROUP));
+    uint32_t value = 1000;
+    items[0].data = items[1].data = &value;
+    assert(!cc_put_many(c, items, 2));
+    value = 777;
+    cc_metrics m = stats(c);
+    assert(!m.ram_bytes && m.written_bytes == 4 && m.shared_pages == 1);
+    for (unsigned i = 0; i < 2; ++i) {
+        const void *data;
+        uint32_t expected = 1000;
+        assert(cc_borrow_exact(c, ids + i, 1, &data).bytes == sizeof(expected));
+        assert(!memcmp(data, &expected, sizeof(expected)));
+    }
+    assert(!cc_destroy(c));
+    assert(!unlinkat(dir, "ctx.index", 0) && !unlinkat(dir, "ctx.pages", 0));
+}
+
+static void check_batch_reuse(int dir) {
+    const cc_options opts = {3, 2 * P, P, 0, P, CC_IO_AUTO};
+    cc_cache *c = cc_create_paged(&opts, domain);
+    assert(c && cc_bind(c, dir, 3));
+    uint32_t ids[] = {1, 2, 3};
+    uint8_t original[P - 1] = {1, 2}, temporary[P - 1];
+    memcpy(temporary, original, sizeof(original));
+    assert(cc_put(c, ids, 1, original, sizeof(original)));
+    cc_put_item items[] = {
+        {{ids + 1, 1}, temporary, sizeof(temporary)},
+        {{ids + 2, 1}, "b", 1},
+    };
+    assert(cc_put_many(c, items, 2) == -ENOSPC);
+    assert(stats(c).read_bytes == sizeof(original));
+    /* The failed group lost ownership of its input. Revalidate the file
+       once, then share that checked extent across both incoming keys. */
+    temporary[0] ^= 1;
+    items[0].data = items[1].data = original;
+    items[1].bytes = sizeof(original);
+    assert(!cc_put_many(c, items, 2));
+    cc_metrics m = stats(c);
+    assert(m.read_bytes == 2 * sizeof(original) && m.written_bytes == sizeof(original));
+    assert(m.unique_pages == 1 && m.shared_pages == 2 && !m.ram_bytes);
+    /* Matching metadata must not hide a damaged body on the next call. */
+    int fd = openat(dir, "ctx.pages", O_RDWR);
+    assert(fd >= 0 && pwrite(fd, "!", 1, 13) == 1 && !close(fd));
+    assert(!cc_put_many(c, items, 2));
+    assert(stats(c).written_bytes == 2 * sizeof(original));
+    assert(!cc_destroy(c));
+    cc_catalog info;
+    assert(!cc_open_catalog(dir, &info, &c) && info.entries == 2 && info.generation == 3);
+    for (int i = 1; i <= 2; ++i) {
+        const void *data;
+        assert(cc_borrow_exact(c, ids + i, 1, &data).bytes == sizeof(original));
+        assert(!memcmp(data, original, sizeof(original)));
+    }
+    assert(!cc_destroy(c));
+    assert(!unlinkat(dir, "ctx.index", 0) && !unlinkat(dir, "ctx.pages", 0));
+}
+
+static void check_batch(int dir) {
+    const cc_options opts = {4, P, P, P, 4 * P, CC_IO_WORKER};
+    const uint32_t ids[] = {1, 2, 3, 4, 5};
+    cc_put_item items[4];
+    for (unsigned i = 0; i < 4; ++i)
+        items[i] = (cc_put_item){{ids + i, 1}, &"abcd"[i], 1};
+    cc_cache *c = cc_create_paged(&opts, domain);
+    assert(c && cc_put_many(c, items, 4) == -EINVAL);
+    assert(cc_bind(c, dir, opts.slots));
+    assert(!cc_put_many(c, items, 4) && !cc_status(c));
+    assert(cc_submit_exact(c, ids, 1));
+    for (unsigned i = 0; i < 4; ++i) items[i].data = &"efgh"[i];
+    cc_put_item invalid[] = {items[0], items[1]};
+    invalid[1].bytes = UINT64_MAX;
+    assert(cc_put_many(c, invalid, 2) == -EINVAL);
+    invalid[1].bytes = P;
+    assert(cc_put_many(c, invalid, 2) == -EINVAL);
+    invalid[1] = items[0];
+    assert(cc_put_many(c, invalid, 2) == -EINVAL);
+    assert(cc_put_many(c, items, UINT64_MAX) == -ENOSPC);
+    assert(stats(c).written_bytes == 4 && stats(c).captures == 4);
+    assert(cc_complete(c, 1) == 1);
+    assert(cc_submit_exact(c, ids + 1, 1));
+    assert(!cc_put_many(c, items, 4) && !cc_status(c));
+    assert(!cc_complete(c, 1));
+    cc_metrics m = stats(c);
+    assert(m.captures == 8 && !m.evictions && m.discarded == 1 && m.checkpoints == 4);
+    assert(m.storage_bytes == 4 * P && m.ram_bytes == P && m.written_bytes == 8);
+    assert(!cc_destroy(c));
+
+    cc_catalog info;
+    assert(!cc_open_catalog(dir, &info, &c) && info.generation == 2 && info.entries == 4);
+    assert(cc_put_many(c, items, 4) == -EROFS);
+    const void *data;
+    for (unsigned i = 0; i < 4; ++i) {
+        assert(cc_borrow_exact(c, ids + i, 1, &data).bytes == 1);
+        assert(!memcmp(data, items[i].data, 1));
+    }
+    assert(!cc_destroy(c));
+
+    c = cc_create_paged(&opts, domain);
+    assert(c && cc_bind(c, dir, opts.slots));
+    assert(!cc_tier_limits(c, P, 0, 3 * P));
+    assert(!cc_borrow_exact(c, ids, 1, &data).tokens);
+    assert(cc_submit_exact(c, ids + 1, 1));
+    for (unsigned i = 0; i < 4; ++i) items[i].data = &"ijkl"[i];
+    assert(cc_put_many(c, items, 4) == -ENOSPC);
+    m = stats(c);
+    assert(m.checkpoints == 3 && m.unique_pages == 3 && !m.captures && !m.written_bytes);
+    assert(!m.ram_bytes && cc_complete(c, 1) == 1);
+    assert(cc_borrow_exact(c, ids + 1, 1, &data).bytes == 1 && !memcmp(data, "f", 1));
+    uint8_t record[P];
+    cc_result r = cc_export(c, ids + 1, 1, record, P);
+    assert(r.tokens && cc_import(c, record, r.bytes));
+    items[1].data = items[0].data;
+    assert(!cc_put_many(c, items, 4));
+    m = stats(c);
+    assert(m.captures == 4 && m.shared_pages == 1 && m.unique_pages == 3 && m.written_bytes == 3);
+    cc_put_item mix[] = {{{ids + 4, 1}, "k", 1}, items[0]};
+    assert(!cc_put_many(c, mix, 2));
+    assert(!cc_borrow_exact(c, ids + 1, 1, &data).tokens);
+    assert(cc_borrow_exact(c, ids, 1, &data).bytes == 1 && !memcmp(data, "i", 1));
+    assert(cc_borrow_exact(c, ids + 4, 1, &data).bytes == 1 && !memcmp(data, "k", 1));
+    assert(stats(c).evictions == 2 && stats(c).written_bytes == 3);
+    assert(!cc_destroy(c));
+    assert(!unlinkat(dir, "ctx.index", 0) && !unlinkat(dir, "ctx.pages", 0));
+}
+
 int main(void) {
     char folder[] = "/tmp/paged-XXXXXX";
     assert(mkdtemp(folder));
     int dir = open(folder, O_RDONLY | O_DIRECTORY);
     assert(dir >= 0);
+    check_full_groups(dir);
+    check_batch(dir);
+    check_batch_reuse(dir);
     uint8_t original[N] = {0}, changed[N];
     for (int i = 0; i < 4; ++i) original[i*P] = i + 1;
     memcpy(changed, original, N);

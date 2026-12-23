@@ -39,6 +39,7 @@ uint64_t cc_backend_digest(const Record *);
 struct Page {
     Page *next;
     Page *older, *newer;
+    const uint8_t *staged; /* borrowed only during a file-only batch */
     uint64_t hash, seen;
     uint32_t bytes, refs;
     union { uint32_t projected; uint32_t read_index; }; /* exclusive plan/lookup scratch */
@@ -49,7 +50,8 @@ struct Page {
 };
 
 struct Entry {
-    uint64_t last, count, bytes, pages, distinct;
+    union { uint64_t last; Entry *next_free; };
+    uint64_t count, bytes, pages, distinct;
     Page *part[]; /* followed by the token IDs */
 };
 
@@ -64,8 +66,11 @@ struct Store {
     uint8_t domain[CC_DOMAIN_BYTES];
     uint64_t clock;
     Entry **entries;
+    Entry *free_entries;
     Page **index, *pages, *free;
     uint64_t buckets, capacity, high;
+    uint64_t legacy_extents, file_extents;
+    Page *spare;
     uint8_t *arena;
     Page *oldest, *newest;
     Record *imported;
@@ -117,10 +122,10 @@ void pc_trim(Store *);
 int pc_rebudget(Store *, uint64_t ram, uint64_t storage);
 int pc_load(Store *, Page *);
 int pc_read_page(Store *, Page *, void *);
-int pc_commit(Store *, Entry **, Entry *);
+int pc_commit(Store *, Entry **plan, Entry **incoming, unsigned count);
 uint64_t pc_bind(Store *, uint64_t, uint64_t);
 void pc_detach(Store *);
-void pc_reclaim(Store *, Page *);
+void pc_reclaim(Store *, Page *, uint64_t);
 void pc_forget_device(Store *, Page *);
 void pc_close_device(Store *);
 void pc_stale_entry(Store *, Entry *);
