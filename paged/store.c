@@ -81,7 +81,7 @@ static Page *intern(Store *s, const void *data, uint32_t bytes, int staging) {
     Page **chain = s->index + bucket(s, hash);
     for (Page *p = *chain; p; p = p->next) {
         if (p->hash != hash || p->bytes != bytes) continue;
-        if (staging && !s->stats.ram_limit && !p->staged) {
+        if (staging && !s->stats.ram_limit && !p->staged && !p->resident) {
             /* Check a cold candidate once, without retaining an arena page.
                Later references can compare the verified input until commit. */
             if (pc_read_page(s, p, s->scratch) || !equal(s->scratch, data, bytes)) continue;
@@ -570,6 +570,108 @@ PUBLIC int64_t cc_fork(cc_cache *cache, cc_span base, cc_span target, uint64_t b
         append(e, i, part);
     }
     int rc = publish_one(s, e);
+    if (!rc) ++s->stats.forks;
+    return rc;
+}
+
+static uint64_t region_size(Entry *src, const cc_region *regions, uint64_t count, uint64_t limit) {
+    if (!regions || count > src->bytes) return 0;
+    uint64_t end = 0, bytes = 0;
+    for (uint64_t i = 0; i < count; ++i) {
+        const cc_region *r = regions + i;
+        if (r->parent_offset != end || !r->parent_bytes || r->parent_bytes > src->bytes - end ||
+            (r->bytes && !r->data) || r->bytes > limit) return 0;
+        end += r->parent_bytes;
+        if (r->op == CC_REGION_APPEND) bytes += r->parent_bytes;
+        else if (r->op != CC_REGION_REPLACE || !r->bytes) return 0;
+        bytes += r->bytes;
+        if (bytes > limit) return 0;
+    }
+    return end == src->bytes ? bytes : 0;
+}
+
+static int append_span(Store *s, Entry *dst, uint64_t *pos, Entry *src,
+                       uint64_t offset, const uint8_t *data, uint64_t bytes) {
+    uint64_t page = s->options.page_bytes;
+    uint8_t *scratch = (uint8_t *)s->scratch;
+    while (bytes) {
+        uint64_t index = *pos / page, used = *pos % page;
+        uint64_t size = dst->bytes - index * page;
+        if (size > page) size = page;
+        uint64_t n = size - used;
+        if (n > bytes) n = bytes;
+        Page *p = NULL;
+        const uint8_t *input = data;
+        if (src) {
+            Page *old = src->part[offset / page];
+            uint64_t skip = offset % page;
+            if (n > old->bytes - skip) n = old->bytes - skip;
+            if (n == size && n == old->bytes) {
+                ++old->refs;
+                p = old;
+            } else {
+                int rc = pc_load(s, old);
+                if (rc) {
+                    ++s->stats.rejected;
+                    return rc;
+                }
+                input = body(s, old) + skip;
+            }
+            offset += n;
+        } else data += n;
+        if (n < size) {
+            copy(scratch + used, input, n);
+            if (used + n == size) p = intern(s, scratch, size, 0);
+        } else if (!p) {
+            p = intern(s, input, size, !src && s->fd >= 0);
+        }
+        if (used + n == size) {
+            if (!p) return -ENOMEM;
+            append(dst, index, p);
+        }
+        *pos += n;
+        bytes -= n;
+    }
+    return 0;
+}
+
+PUBLIC int64_t cc_capture_regions(cc_cache *cache, cc_span parent, cc_span child,
+                                  const cc_region *regions, uint64_t count) {
+    Store *s = cache ? cc_backend_get(cache) : NULL;
+    if (!s || !parent.ids || !child.ids || !parent.count || child.count <= parent.count ||
+        child.count > CC_MAX_TOKENS || !equal(parent.ids, child.ids, 4 * parent.count))
+        return -EINVAL;
+    if (s->readonly) return -EROFS;
+    if (s->fault) return s->fault;
+    if (imported_matches(s, parent.ids, parent.count) || imported_matches(s, child.ids, child.count))
+        return *s->status = -EAGAIN;
+    Entry *src = pc_best(s, parent.ids, parent.count);
+    if (!src || src->count != parent.count) return -ENOENT;
+    uint64_t header = sizeof(Record) + 4 * child.count;
+    if (header >= s->options.record_limit) return -EINVAL;
+    uint64_t bytes = region_size(src, regions, count, s->options.record_limit - header);
+    if (!bytes) return -EINVAL;
+    if (s->clock == UINT64_MAX) return -EOVERFLOW;
+    Entry *dst = pc_entry(s, child.ids, child.count, bytes);
+    if (!dst) return -ENOMEM;
+    uint64_t start = 0, pos = 0;
+    int rc = 0;
+    for (uint64_t i = 0; i < count && !rc; ++i) {
+        const cc_region *r = regions + i;
+        if (!r->bytes) continue;
+        uint64_t end = r->parent_offset + r->parent_bytes;
+        uint64_t keep = r->op == CC_REGION_APPEND ? end : r->parent_offset;
+        rc = append_span(s, dst, &pos, src, start, NULL, keep - start);
+        if (!rc) rc = append_span(s, dst, &pos, NULL, 0, r->data, r->bytes);
+        start = end;
+    }
+    if (!rc) rc = append_span(s, dst, &pos, src, start, NULL, src->bytes - start);
+    if (rc) {
+        pc_drop(s, dst);
+        pc_trim(s);
+        return *s->status = rc;
+    }
+    rc = publish_one(s, dst);
     if (!rc) ++s->stats.forks;
     return rc;
 }

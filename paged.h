@@ -58,6 +58,22 @@ typedef struct {
 int64_t cc_fork(cc_cache *, cc_span base, cc_span target, uint64_t bytes,
                 const cc_edit *edits, uint64_t edit_count);
 
+enum { CC_REGION_APPEND = 1, CC_REGION_REPLACE = 2 };
+typedef struct {
+    uint64_t op, parent_offset, parent_bytes;
+    const void *data;
+    uint64_t bytes;
+} cc_region;
+
+/* Partition the exact parent's payload into ordered, nonempty regions.
+   APPEND retains the region and adds bytes at its end (zero to keep).
+   REPLACE supplies the complete new region, which must be nonempty.
+   The child key must strictly extend the parent. Keep all inputs immutable
+   and independent of cache storage until return. A negative errno publishes
+   nothing. On zero check cc_status for durability as for cc_put_many. */
+int64_t cc_capture_regions(cc_cache *, cc_span parent, cc_span child,
+                           const cc_region *regions, uint64_t count);
+
 /* Optional, synchronous device mirror. The engine owns a contiguous buffer
    and callbacks. Return 0 only after all bytes are available at destination.
    Offsets and lengths never exceed capacity. Do not reenter the cache. */
