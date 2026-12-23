@@ -123,6 +123,23 @@ sync error as for [group writes](#group-writes). Success counts as one
 capture and one fork. Run `make test-paged` for the [C test](../tests/test_regions.c)
 of KV and recurrent state restoration, restart, and recovery.
 
+Python computes parent offsets from the supplied lengths. Use immutable
+`bytes` for new data. Example for a parent containing KV then recurrent state:
+
+```python
+from context_asm import Append, Replace
+
+db.capture_regions([11, 22], [11, 22, 33], [
+    Append(kv_bytes, new_rows),
+    Replace(state_bytes, next_state),
+])
+```
+
+`Append(n)` keeps an unchanged region of `n` bytes. The binding checks
+publication status and raises `OSError` on native errors, including a sync
+failure. An older library without the symbol raises `NotImplementedError`;
+the engine can use a full save instead.
+
 ## Group writes
 
 `cc_put_many` and `cc_key_size` are additional symbols in the paged library.

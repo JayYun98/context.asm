@@ -73,6 +73,20 @@ class Hit:
 
 
 @dataclass(frozen=True)
+class Append:
+    """Keep parent_bytes, optionally appending new rows."""
+    parent_bytes: int
+    data: bytes = b""
+
+
+@dataclass(frozen=True)
+class Replace:
+    """Exchange parent_bytes for a complete new region."""
+    parent_bytes: int
+    data: bytes
+
+
+@dataclass(frozen=True)
 class PrefixPlan:
     tokens: int
     restore: int
@@ -271,6 +285,33 @@ class Cache:
         if not result.tokens:
             return None
         return Hit(result.tokens, C.string_at(ptr, result.bytes), TIERS[self._lib.cc_tier(handle)])
+
+    def capture_regions(self, parent, child, regions):
+        """Describe the full parent in order; the child IDs must strictly extend it."""
+        capture = getattr(self._lib, "cc_capture_regions", None)
+        if capture is None:
+            raise NotImplementedError("this library lacks cc_capture_regions")
+        old, new = _ids(parent), _ids(child)
+        rows = []
+        offset = 0
+        for item in regions:
+            if type(item) not in (Append, Replace):
+                raise TypeError("expected Append or Replace")
+            data = item.data
+            append = type(item) is Append
+            if type(data) is not bytes or (not append and not data):
+                raise ValueError("expected bytes; only Append accepts an empty payload")
+            size = _number(item.parent_bytes, MAX_RECORD - offset, 1)
+            rows.append(N.Region(1 if append else 2, offset, size, data, len(data)))
+            offset += size
+        if not rows:
+            raise ValueError("empty region list")
+        # ctypes retains the source bytes, including embedded NULs. Take the
+        # handle only after consuming all caller-supplied iterables.
+        batch = (N.Region * len(rows))(*rows)
+        handle = self._handle()
+        _check(capture(handle, N.Span(old, len(old)), N.Span(new, len(new)), batch, len(rows)))
+        _check(self._lib.cc_status(handle))
 
     def fork(self, base, target, length, edits=()):
         """Apply ordered, non-overlapping (byte offset, bytes) pairs."""

@@ -31,6 +31,11 @@ class PrefixPlan(C.Structure):
     _fields_ = [(name, U64) for name in ("tokens", "restore", "total", "cold")]
 
 
+class Region(C.Structure):
+    _fields_ = [("op", U64), ("parent_offset", U64), ("parent_bytes", U64),
+                ("data", C.c_char_p), ("bytes", U64)]
+
+
 class PutItem(C.Structure):
     _fields_ = [("key", Span), ("data", C.c_char_p), ("bytes", U64)]
 
@@ -89,6 +94,8 @@ def library():
         bind("tier_set_costs", I64, Ptr, C.POINTER(Costs))
         bind("tier_plan_prefix", I64, Ptr, Span, U64, U64, C.POINTER(PrefixPlan))
     bind("status", I64, Ptr)
+    if hasattr(lib, "cc_capture_regions"):
+        bind("capture_regions", I64, Ptr, Span, Span, C.POINTER(Region), U64)
     bind("fork", I64, Ptr, Span, Span, U64, C.POINTER(Edit), U64)
     bind("metrics_read", I64, Ptr, C.POINTER(Metrics))
     bind("key_at", I64, Ptr, U64, C.POINTER(Span), C.POINTER(U64))

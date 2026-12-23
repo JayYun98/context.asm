@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from context_asm import Cache, Config, Record
+from context_asm import Append, Cache, Config, Record, Replace
 
 
 DOMAIN = bytes(range(32))
@@ -20,6 +20,43 @@ PAYLOAD = bytes(range(256)) * 32 + b"\0test"
 
 
 class PythonClient(unittest.TestCase):
+    def test_region_reopen_and_sharing(self):
+        kv, tail = bytes(range(256)) * 16, b"\0state"
+        child = KEY + [92]
+        with tempfile.TemporaryDirectory() as folder:
+            with Cache(DOMAIN, folder, CONFIG) as db:
+                db.put(KEY, kv + tail + b"raw")
+                start = db.metrics()["written_bytes"]
+                db.capture_regions(KEY, child, iter([
+                    Append(len(kv), b"\x00new"), Replace(len(tail), b"x\x00y"), Append(3)
+                ]))
+                self.assertEqual(db.metrics()["written_bytes"] - start, 10)
+            with Cache(DOMAIN, folder, CONFIG) as db:
+                self.assertEqual(db.match(child, exact=True).payload, kv + b"\0newx\0yraw")
+                self.assertEqual(db.match(KEY, exact=True).payload, kv + tail + b"raw")
+
+    def test_region_validation_and_lifetime(self):
+        with Cache(DOMAIN, config=CONFIG) as db:
+            db.put(KEY, b"parent")
+            child = KEY + [91]
+            for parts in ([], [Replace(6, b"")], [Append(6, bytearray(3))], [Append(0)]):
+                with self.assertRaises(ValueError):
+                    db.capture_regions(KEY, child, parts)
+            with self.assertRaises(OSError) as e:
+                db.capture_regions(KEY, child, [Append(5)])
+            self.assertEqual(e.exception.errno, errno.EINVAL)
+            self.assertIsNone(db.match(child, exact=True))
+            with patch.object(db._lib, "cc_capture_regions", None):
+                with self.assertRaises(NotImplementedError):
+                    db.capture_regions(KEY, child, [Append(6)])
+
+            def closing():
+                yield Append(6)
+                db.close()
+
+            with self.assertRaisesRegex(RuntimeError, "closed"):
+                db.capture_regions(KEY, child, closing())
+
     def test_prefix_costs_and_admission(self):
         prompt = tuple(range(9))
         config = Config(4, 32768, 4096, 4096, 65536)
