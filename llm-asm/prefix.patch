@@ -1,16 +1,30 @@
 --- a/main.asm
 +++ b/main.asm
 @@ -171,0 +172 @@
-+    db '  [--serve-abi --no-mtp --context-cache]',10
-@@ -191,0 +193 @@
++    db '  [--serve-abi --no-mtp] [--context-cache | --context-host-only | --context-vram-only]',10
+@@ -191,0 +193,3 @@
 +context_opt: db '--context-cache',0
-@@ -265,0 +268 @@
++host_opt: db '--context-host-only',0
++vram_opt: db '--context-vram-only',0
+@@ -265,0 +270,3 @@
 +    OPTION context_opt,.context
-@@ -410,0 +414,3 @@
++    OPTION host_opt,.host_only
++    OPTION vram_opt,.vram_only
+@@ -410,0 +418,13 @@
 +.context:
-+    mov byte [q4_enabled],1
++    mov al,1
++    jmp .cache_mode
++.host_only:
++    mov al,2
++    jmp .cache_mode
++.vram_only:
++    mov al,3
++.cache_mode:
++    cmp byte [q4_enabled],0
++    jne usage_error
++    mov [q4_enabled],al
 +    jmp .options
-@@ -604,0 +611 @@
+@@ -604,0 +625 @@
 +%include "context_q4.inc"
 --- a/Makefile
 +++ b/Makefile
@@ -23,7 +37,7 @@
 @@ -17 +17,2 @@
 -    cmp byte [is_qwen4],0
 +    call q4_init
-+    cmp qword [q4_cache],0
++    cmp byte [q4_vram_ok],0
 @@ -34,0 +36,2 @@
 +    cmp dword [temperature],0
 +    jne .cold

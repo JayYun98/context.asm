@@ -33,18 +33,20 @@ def exchange(child, kind, request, payload=b""):
     return reply, read(size)
 
 
-def run(cmd, prompts, limit, directory=None):
+def run(cmd, prompts, limit, directory=None, *, allow_full=False, times=None):
     if directory:
         cmd = ["sh", "-c", 'dir=$1; shift; exec "$@" 3<"$dir"', "test", directory, *cmd]
     child = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     results = []
     try:
         for i, prompt in enumerate(prompts, 1):
+            start = time.monotonic_ns()
             kind, ready = exchange(child, 0x1001, i, struct.pack("<If", limit, 0.) + prompt)
             if kind != 0x1101:
                 raise ValueError(("BEGIN", kind))
             count, cached = struct.unpack("<II", ready)
-            if not 0 <= cached < count:
+            ready_ns = time.monotonic_ns()
+            if count < 1 or not 0 <= cached <= count or (cached == count and not allow_full):
                 raise ValueError((count, cached))
             pieces = []
             for _ in range(limit + 1):
@@ -53,11 +55,17 @@ def run(cmd, prompts, limit, directory=None):
                     break
                 if kind != 0x1102:
                     raise ValueError(("NEXT", kind))
+                if not pieces:
+                    first_ns = time.monotonic_ns()
                 pieces.append(piece)
             else:
                 raise ValueError("missing END")
             if not pieces or not any(pieces):
                 raise ValueError("empty generation")
+            if times is not None:
+                times.append({"begin_us": (ready_ns - start) // 1000,
+                              "ttft_us": (first_ns - start) // 1000,
+                              "request_us": (time.monotonic_ns() - start) // 1000})
             results.append((count, cached, pieces))
         child.stdin.close()
         if child.wait(timeout=10):

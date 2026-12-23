@@ -57,6 +57,16 @@ for flag in ("enabled", "fp32"):
 for flag in ("mtp", "no-mtp-omitted", "other", "alloc-failure", "size-overflow"):
     check([(a, 0), (b, 0), (a, 0), (a, 0)], flag)
 check([(a, 0), (a, 8)], "vram-failure")
+check([(a, 0), (a, 8), (b, 0), (a, aba_hit)], "Host")
+check([(a, 0), (a, 9), (b, 0), (a, 0)], "VRAM")
+if mode.startswith("disk"):
+    with tempfile.TemporaryDirectory(dir="build") as folder:
+        check([(a, 0), (a, 9)], "VRAM", folder)
+        if list(Path(folder).iterdir()):
+            raise AssertionError("VRAM-only wrote host checkpoints")
+        check([(a, 0), (a, 8)], "Host", folder)
+        check([(a, 0)], "VRAM", folder)
+        check([(a, 8)], "Host", folder)
 long = b"x" * 2052
 check([(a, 0), (a, 0), (long, 0), (long, 0)], "qsa")
 print("Prefix ABI OK: cold, A/B/A, VRAM leaf and parent, invalidation, FP16/32, sampling, MTP, QSA")

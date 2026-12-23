@@ -183,7 +183,12 @@ test: all build/libexperts.so
 	python3 -B tests/test_async.py -v
 	python3 -B tests/test_experts.py -v
 
-.PHONY: integration integration-paged
+.PHONY: integration integration-paged integration-prefix
+integration-prefix: build/context.o
+	$(MAKE) -s -C llm-asm Q4_PROFILE=prefix Q4_SLOTS=2 test all test-disk
+	$(MAKE) -s -C llm-asm Q4_PROFILE=prefix Q4_SLOTS=2 Q4_SAVE_STATUS=1 test-disk
+	python3 -B tests/qwen4_switch.py llm-asm/build/prefix-disk-fixture-2/mock --mock --steps 3 > build/q4-mock-switch.jsonl
+
 integration-paged: all paged
 	$(MAKE) -s -C llm-asm test test-disk
 	$(MAKE) -s -C llm-asm test-paged test-replay
