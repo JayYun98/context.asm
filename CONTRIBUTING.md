@@ -47,6 +47,7 @@ For a focused change, choose a smaller check below. For instance, `make test-ses
 | `make test` | Cache lookups, eviction, damaged records, asynchronous reads, expert placement, and loopback TCP |
 | `make test-paged test-ring` | Page sharing, copy-on-write, fault recovery, device placement and async I/O |
 | `make test-python test-rust` | Bindings, CLI, terminal and page format compatibility |
+| `make integration-prefix` | After [prefix installation](llm-asm/README.md#opt-in-to-the-serve_prefix-controller), build the pinned Qwen4 engine and test resident, RAM and disk paths with simulated GPU transfers. |
 | `make test-index` | Replicated lookup, stale routes, native TCP and a simulated rsocket stream. Included in check-native. |
 | `make test-connectors` | [Engine plugin contracts](connectors/README.md) with CPU PyTorch and NumPy |
 | `make test-gpu-resume MODEL=build/stories.gguf` | [GPU worker](llama-cpp/README.md#verify-gpu-resume), checkpoint round trip and RNG negative control |
