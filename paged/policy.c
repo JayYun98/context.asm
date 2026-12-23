@@ -34,38 +34,87 @@ int pc_source(Store *s, Page *p) {
     return p->resident ? CC_RAM : CC_FILE;
 }
 
-static uint64_t add_cost(uint64_t sum, uint64_t price, uint64_t count) {
-    if (count && price > (UINT64_MAX - sum) / count) return UINT64_MAX;
-    return sum + price * count;
+static void count_pages(Store *s, Entry *e, cc_tier_estimate *out) {
+    uint64_t epoch = ++s->clock;
+    for (uint64_t i = 0; i < e->pages; ++i) {
+        Page *p = e->part[i];
+        if (p->seen == epoch) continue;
+        p->seen = epoch;
+        switch (pc_source(s, p)) {
+        case CC_DEVICE: ++out->device_pages; break;
+        case CC_RAM: ++out->ram_pages; break;
+        case CC_FILE: ++out->file_pages; break;
+        }
+    }
+}
+
+/* Price before narrowing: two paths can exceed the public 64-bit range. */
+typedef unsigned __int128 Cost;
+
+static uint64_t capped(Cost n) {
+    return n > UINT64_MAX ? UINT64_MAX : (uint64_t)n;
+}
+
+static Cost restore_price(Store *s, const cc_tier_estimate *pages) {
+    return (Cost)s->costs.ram * pages->ram_pages +
+           (Cost)s->costs.device * pages->device_pages +
+           (Cost)s->costs.file * pages->file_pages;
 }
 
 PUBLIC int64_t cc_tier_plan(cc_cache *cache, cc_span key, cc_tier_estimate *out) {
     Store *s = cache ? cc_backend_get(cache) : NULL;
     if (!s || !out || !key.ids || !key.count || key.count > CC_MAX_TOKENS) return -EINVAL;
     pc_progress(s, 0);
-    *out = (cc_tier_estimate){.recompute = add_cost(0, s->costs.token, key.count)};
+    *out = (cc_tier_estimate){.recompute = capped((Cost)s->costs.token * key.count)};
     Record *r = s->imported;
     if (r && r->count == key.count && equal(r->ids, key.ids, key.count * 4)) {
         out->ram_pages = pages_for(s, r->bytes);
     } else {
         Entry *e = pc_best(s, key.ids, key.count);
         if (!e || e->count != key.count) return CC_RECOMPUTE;
-        uint64_t epoch = ++s->clock;
-        for (uint64_t i = 0; i < e->pages; ++i) {
-            Page *p = e->part[i];
-            if (p->seen == epoch) continue;
-            p->seen = epoch;
-            switch (pc_source(s, p)) {
-            case CC_DEVICE: ++out->device_pages; break;
-            case CC_RAM: ++out->ram_pages; break;
-            case CC_FILE: ++out->file_pages; break;
-            }
+        count_pages(s, e, out);
+    }
+    out->restore = capped(restore_price(s, out));
+    return !s->costs.token || out->restore <= out->recompute ? CC_RESTORE : CC_RECOMPUTE;
+}
+
+PUBLIC int64_t cc_tier_plan_prefix(cc_cache *cache, cc_span prompt, uint64_t limit,
+                                   uint64_t alignment, cc_prefix_plan *out) {
+    Store *s = cache ? cc_backend_get(cache) : NULL;
+    if (!s || !out || !prompt.ids || !prompt.count || prompt.count > CC_MAX_TOKENS ||
+        limit > prompt.count || !alignment || !s->costs.token) return -EINVAL;
+    pc_progress(s, 0);
+    Cost best = (Cost)prompt.count * s->costs.token;
+    *out = (cc_prefix_plan){.total = capped(best), .cold = capped(best)};
+    Record *r = s->imported;
+    if (r && (r->count > limit || r->count % alignment ||
+              !equal(r->ids, prompt.ids, r->count * 4))) r = NULL;
+
+    /* A pending peer import shadows the committed entry of the same length. */
+    for (uint64_t i = 0; i < s->options.slots + (r != NULL); ++i) {
+        uint64_t count;
+        cc_tier_estimate pages = {0};
+        if (i == s->options.slots) {
+            count = r->count;
+            pages.ram_pages = pages_for(s, r->bytes);
+        } else {
+            Entry *e = s->entries[i];
+            if (!e || e->count > limit || e->count % alignment ||
+                (r && r->count == e->count) || !equal(tokens(e), prompt.ids, 4 * e->count))
+                continue;
+            count = e->count;
+            count_pages(s, e, &pages);
+        }
+        Cost restore = restore_price(s, &pages);
+        Cost total = restore + (Cost)(prompt.count - count) * s->costs.token;
+        if (total < best || (total == best && out->tokens && count > out->tokens)) {
+            best = total;
+            out->tokens = count;
+            out->total = capped(total);
+            out->restore = capped(restore);
         }
     }
-    uint64_t cost = add_cost(0, s->costs.ram, out->ram_pages);
-    cost = add_cost(cost, s->costs.device, out->device_pages);
-    out->restore = add_cost(cost, s->costs.file, out->file_pages);
-    return !s->costs.token || out->restore <= out->recompute ? CC_RESTORE : CC_RECOMPUTE;
+    return out->tokens ? CC_RESTORE : CC_RECOMPUTE;
 }
 
 PUBLIC int64_t cc_tier_borrow_exact(cc_cache *cache, cc_span key, const void **payload,
