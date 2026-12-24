@@ -1,16 +1,25 @@
 --- a/main.asm
 +++ b/main.asm
-@@ -171,0 +172 @@
+@@ -171,0 +172,4 @@
 +    db '  [--serve-abi --no-mtp] [--context-cache | --context-host-only | --context-vram-only]',10
-@@ -191,0 +193,3 @@
++%ifdef Q4_REGIONS
++    db '  [--context-costs RAM FILE TOKEN HITS WRITE RETAIN]',10
++%endif
+@@ -191,0 +196,6 @@
 +context_opt: db '--context-cache',0
 +host_opt: db '--context-host-only',0
 +vram_opt: db '--context-vram-only',0
-@@ -265,0 +270,3 @@
++%ifdef Q4_REGIONS
++cost_opt: db '--context-costs',0
++%endif
+@@ -265,0 +276,6 @@
 +    OPTION context_opt,.context
 +    OPTION host_opt,.host_only
 +    OPTION vram_opt,.vram_only
-@@ -410,0 +418,13 @@
++%ifdef Q4_REGIONS
++    OPTION cost_opt,.costs
++%endif
+@@ -410,0 +427,28 @@
 +.context:
 +    mov al,1
 +    jmp .cache_mode
@@ -24,7 +33,34 @@
 +    jne usage_error
 +    mov [q4_enabled],al
 +    jmp .options
-@@ -604,0 +625 @@
++%ifdef Q4_REGIONS
++.costs:
++    cmp r15,6
++    jb usage_error
++    mov rdi,r14
++    sub rsp,8
++    call q4_read_costs
++    add rsp,8
++    test eax,eax
++    jz usage_error
++    mov byte [q4_priced],1
++    add r14,48
++    sub r15,6
++    jmp .options
++%endif
+@@ -446,0 +491,11 @@
++%ifdef Q4_REGIONS
++    cmp byte [q4_priced],0
++    je .mode_ok
++    cmp byte [serve_abi_mode],0
++    je usage_error
++    mov al,[q4_enabled]
++    dec al
++    cmp al,1
++    ja usage_error
++.mode_ok:
++%endif
+@@ -604,0 +660 @@
 +%include "context_q4.inc"
 --- a/Makefile
 +++ b/Makefile

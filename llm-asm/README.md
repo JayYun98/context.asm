@@ -47,9 +47,11 @@ The prefix tests run the patched ABI and VRAM controller with simulated transfer
 
 ## Checkpoints
 
-On the host path, each eligible BEGIN looks up the longest complete token prefix strictly shorter than the prompt. The engine keeps its original chunk boundaries. It saves at most one new checkpoint at the last full chunk before the end, capped to fit the record. A prompt exactly one chunk long seeds later extensions. Shorter prompts bypass the cache. The upstream default chunk size is 512. READY reports the restored token count. Forward always runs on a nonempty suffix to regenerate the final hidden state, logits and per-step scratch.
+By default each eligible host BEGIN looks up the longest complete token prefix strictly shorter than the prompt. The engine keeps its original chunk boundaries. It saves at most one new checkpoint at the last full chunk before the end, capped to fit the record. A prompt exactly one chunk long seeds later extensions. Shorter prompts bypass the cache. The upstream default chunk size is 512. READY reports the restored token count. Forward always runs on a nonempty suffix to regenerate the final hidden state, logits and per-step scratch.
 
 By default the adapter sizes two slots, a scratch record and the CPU-visible DMA buffer from the model and sequence limit. See [capacity and asynchronous prefetch](async.md). A record includes the 80-byte core header, u32 IDs and a payload. The payload starts with position, two PLE predecessor IDs and a runtime profile. Then come each layer's used K and V rows or complete convolution and SSM buffers, followed by all nine PLE history rows. The engine waits for forward completion. Each copy waits for its semaphore. A failed save leaves the live forward state intact. The driver primitive has no recoverable DMA error or timeout result.
+
+The [paged prefix policy](regions.md#price-host-restore-and-admission) can instead choose a cheaper prefix or recompute. It can skip GPU readback for a checkpoint that would cost more to save than it saves on reuse.
 
 ### Compare tiers in one prefix binary
 

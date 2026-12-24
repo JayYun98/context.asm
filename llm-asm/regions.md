@@ -5,7 +5,9 @@ Make, Git, patch and Python 3.9+. Run these commands from the repository root.
 
 ## Indexed prefix controller
 
-Install the `27dd4b6` pin and test the patched ABI with simulated GPU transfers:
+Install the `27dd4b6` pin and test the patched ABI with simulated GPU transfers.
+If the installer reports a stale patch, move `llm-asm/build/upstream-prefix`
+aside first.
 
 ```sh
 Q4_PROFILE=prefix sh llm-asm/install.sh /path/to/llm.asm
@@ -31,6 +33,46 @@ The [indexed profile](README.md#indexed-checkpoints) requires FP16 K/V
 and chunks divisible by four. Audit readback and async prefetch are
 unavailable in this build. Use the regular Makefile with
 `Q4_PROFILE=prefix Q4_PAGED=1 Q4_QSA=1` for whole saves.
+
+## Price host restore and admission
+
+The indexed prefix build above accepts one optional flag with
+`--serve-abi` and either `--context-cache` or `--context-host-only`:
+
+```text
+--context-costs RAM FILE TOKEN HITS WRITE RETAIN
+```
+
+Use unsigned decimal integers up to 4294967295. Choose one time unit for all
+prices. RAM and FILE are restore costs per distinct 64 KiB page, including
+device transfer. TOKEN is the positive prefill cost per token. HITS estimates
+future returns to this checkpoint. WRITE and RETAIN are the one-time costs
+per page of capture (including device readback) and keeping space occupied.
+These are caller estimates, not measurements or defaults.
+
+On a resident miss the [planner](../docs/tiering.md#choose-a-complete-prefix)
+prices each usable cut plus the work to reach the target. A shorter RAM
+prefix can beat a longer file prefix. Cold prefill wins ties. The worker
+reads only the selected checkpoint and reports the actual hit in READY.
+
+For a new cut the worker estimates a future RAM restore and charges for
+every payload page before sharing. It starts a snapshot only when
+
+```text
+HITS × (best current cost − pages × RAM) > pages × (WRITE + RETAIN)
+```
+
+For example, `--context-costs 1 1 10 1 14 1` skips an eight-token,
+five-page cold snapshot: the saving and the cost both equal 75. With two
+expected hits the same snapshot qualifies. Zero hits disables new captures,
+including repairs, while preserving restores. An existing cut is left alone
+unless its selected payload fails validation. A failed restore runs cold,
+so a replacement is priced against that cold retry.
+
+Without the flag, the worker chooses the longest match and attempts to
+save missing cuts. [Policy tests](../tests/test_q4_prices.py) use simulated
+transfers and synthetic prices. Fit prices on your workload before using
+them; the tests establish decisions and output parity, not GPU latency.
 
 ## Legacy controller
 
@@ -62,6 +104,6 @@ publishing the child.
 The [prefix fixture](../tests/test_q4_region_prefix.py) extends 2,048 tokens
 to 2,052 and checks four appends, the complete payload, restart and a rejected
 save. The [legacy fixture](../tests/test_q4_regions.py) covers FP16 and FP32.
-Both use simulated DMA. The engine still transfers the entire GPU snapshot.
+Both use simulated DMA. Each admitted save still transfers the entire GPU snapshot.
 These checks do not establish GPU parity or a speedup. MTP and sampled
 requests bypass the cache.

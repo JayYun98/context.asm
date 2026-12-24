@@ -119,7 +119,7 @@ The native core stores engine-defined checkpoints without a daemon or external r
 |---|---|
 | C ABI v1 | Link the core from C or C++ on Linux x86-64. |
 | Python SDK | Manage checkpoints, sessions and generation. |
-| Rust bindings | Read, fork and transfer native checkpoints. |
+| [Rust bindings](bindings/rust/README.md) | Batch writes, append hybrid state, price prefixes and fork checkpoints. |
 | llm.asm | Save Qwen4 hybrid state at prompt chunk boundaries. |
 | llama.cpp | Reuse prompts or resume a sampled generation. |
 | [GPU resume check](llama-cpp/README.md#verify-gpu-resume) | Compare every generated ID and the host sampler state after restart. |
