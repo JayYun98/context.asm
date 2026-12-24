@@ -113,6 +113,45 @@ pub struct Hit<'a> {
     pub tier: Tier,
 }
 
+/// Each region consumes the given number of bytes from the parent, in order.
+#[derive(Debug, Clone, Copy)]
+pub enum Region<'a> {
+    Keep(usize),
+    Append(usize, &'a [u8]),
+    Replace(usize, &'a [u8]),
+}
+
+/// Prices per distinct page and per input token, in the same units.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct TierCosts {
+    pub ram: u64,
+    pub device: u64,
+    pub file: u64,
+    pub token: u64,
+}
+
+/// A price estimate, not a validated hit. Costs saturate at `u64::MAX`.
+#[repr(C)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct PrefixPlan {
+    /// Zero means cold prefill. Otherwise use `lookup_exact(&prompt[..tokens])`.
+    pub tokens: usize,
+    pub restore: u64,
+    /// Restore plus prefill of the remaining prompt.
+    pub total: u64,
+    pub cold: u64,
+}
+
+impl PrefixPlan {
+    /// Compare a new complete cut against the best existing path for the
+    /// same input. Charge total write and retention costs once, not per hit.
+    pub fn should_save(&self, hits: u64, restore: u64, write: u64, retain: u64) -> bool {
+        let saved = self.total.saturating_sub(restore);
+        u128::from(saved) * u128::from(hits) > u128::from(write) + u128::from(retain)
+    }
+}
+
 #[repr(C)]
 #[derive(Default)]
 struct Catalog {
@@ -125,6 +164,20 @@ struct Catalog {
 struct Span {
     ids: *const u32,
     count: u64,
+}
+#[repr(C)]
+struct PutItem {
+    key: Span,
+    data: *const u8,
+    bytes: u64,
+}
+#[repr(C)]
+struct RawRegion {
+    op: u64,
+    parent_offset: u64,
+    parent_bytes: u64,
+    data: *const u8,
+    bytes: u64,
 }
 #[repr(C)]
 struct Edit {
@@ -150,9 +203,25 @@ extern "C" {
     fn cc_open_catalog(dir: i32, info: *mut Catalog, c: *mut Raw) -> i64;
     fn cc_key_at(c: Raw, index: u64, key: *mut Span, bytes: *mut u64) -> i64;
     fn cc_put(c: Raw, ids: *const u32, count: u64, data: *const u8, bytes: u64) -> u64;
+    fn cc_put_many(c: Raw, items: *const PutItem, count: u64) -> i64;
+    fn cc_capture_regions(
+        c: Raw,
+        parent: Span,
+        child: Span,
+        regions: *const RawRegion,
+        count: u64,
+    ) -> i64;
     fn cc_borrow(c: Raw, ids: *const u32, count: u64, ptr: *mut *const u8) -> Sizes;
     fn cc_borrow_exact(c: Raw, ids: *const u32, count: u64, ptr: *mut *const u8) -> Sizes;
     fn cc_tier(c: Raw) -> u64;
+    fn cc_tier_set_costs(c: Raw, costs: *const TierCosts) -> i64;
+    fn cc_tier_plan_prefix(
+        c: Raw,
+        prompt: Span,
+        limit: u64,
+        alignment: u64,
+        out: *mut PrefixPlan,
+    ) -> i64;
     fn cc_fork(
         c: Raw,
         parent: Span,
@@ -187,14 +256,18 @@ fn validate_abi() -> Result<()> {
     Ok(())
 }
 
+fn raw_span(ids: &[u32]) -> Span {
+    Span {
+        ids: ids.as_ptr(),
+        count: ids.len() as u64,
+    }
+}
+
 fn span(ids: &[u32]) -> Result<Span> {
     if ids.is_empty() || ids.len() > 1048576 {
         return Err(ErrorKind::InvalidInput.into());
     }
-    Ok(Span {
-        ids: ids.as_ptr(),
-        count: ids.len() as u64,
-    })
+    Ok(raw_span(ids))
 }
 
 fn directory(path: &Path) -> Result<File> {
@@ -332,6 +405,105 @@ impl Cache {
         Ok(())
     }
 
+    fn check_publication(&self, rc: i64) -> Result<()> {
+        check(rc)?;
+        check(unsafe { cc_status(self.raw.as_ptr()) })?;
+        Ok(())
+    }
+
+    /// Publish 1 to 128 distinct checkpoints in one generation of an open writer.
+    /// A directory sync error can leave the whole group visible but not durable.
+    pub fn put_many(&mut self, items: &[(&[u32], &[u8])]) -> Result<()> {
+        let mut batch = Vec::new();
+        batch
+            .try_reserve_exact(items.len())
+            .map_err(|_| ErrorKind::OutOfMemory)?;
+        for &(ids, data) in items {
+            batch.push(PutItem {
+                key: raw_span(ids),
+                data: data.as_ptr(),
+                bytes: data.len() as u64,
+            });
+        }
+        let rc = unsafe { cc_put_many(self.raw.as_ptr(), batch.as_ptr(), batch.len() as u64) };
+        self.check_publication(rc)
+    }
+
+    /// Extend an exact parent key in RAM or on disk. Partition the entire parent
+    /// payload into nonempty regions. Only an append may supply empty data.
+    /// A directory sync error can leave the child visible but not durable.
+    pub fn capture_regions(
+        &mut self,
+        parent: &[u32],
+        child: &[u32],
+        regions: &[Region<'_>],
+    ) -> Result<()> {
+        const APPEND: u64 = 1;
+        const REPLACE: u64 = 2;
+        let mut parts = Vec::new();
+        parts
+            .try_reserve_exact(regions.len())
+            .map_err(|_| ErrorKind::OutOfMemory)?;
+        let mut offset = 0u64;
+        for &region in regions {
+            let (op, len, data): (_, _, &[u8]) = match region {
+                Region::Keep(n) => (APPEND, n, &[]),
+                Region::Append(n, data) => (APPEND, n, data),
+                Region::Replace(n, data) => (REPLACE, n, data),
+            };
+            parts.push(RawRegion {
+                op,
+                parent_offset: offset,
+                parent_bytes: len as u64,
+                data: data.as_ptr(),
+                bytes: data.len() as u64,
+            });
+            // C rejects an oversized region before consulting the next offset.
+            offset = offset.saturating_add(len as u64);
+        }
+        let rc = unsafe {
+            cc_capture_regions(
+                self.raw.as_ptr(),
+                raw_span(parent),
+                raw_span(child),
+                parts.as_ptr(),
+                parts.len() as u64,
+            )
+        };
+        self.check_publication(rc)
+    }
+
+    /// Set prices for this handle. The token price must be positive.
+    /// Pass `None` to reset the policy and disable prefix planning.
+    pub fn set_costs(&mut self, costs: Option<TierCosts>) -> Result<()> {
+        let prices = costs
+            .as_ref()
+            .map_or(ptr::null(), |c| c as *const TierCosts);
+        check(unsafe { cc_tier_set_costs(self.raw.as_ptr(), prices) })?;
+        Ok(())
+    }
+
+    /// Price saved prefixes without reading payloads. The token limit is
+    /// inclusive, and each eligible length must be a multiple of alignment.
+    pub fn plan_prefix(
+        &mut self,
+        prompt: &[u32],
+        limit: usize,
+        alignment: usize,
+    ) -> Result<PrefixPlan> {
+        let mut plan = PrefixPlan::default();
+        check(unsafe {
+            cc_tier_plan_prefix(
+                self.raw.as_ptr(),
+                raw_span(prompt),
+                limit as u64,
+                alignment as u64,
+                &mut plan,
+            )
+        })?;
+        Ok(plan)
+    }
+
     /// Borrow the longest matching prefix.
     pub fn lookup<'a>(&'a mut self, ids: &[u32]) -> Result<Option<Hit<'a>>> {
         self.read(ids, false)
@@ -384,7 +556,7 @@ impl Cache {
             });
         }
         let c = self.raw.as_ptr();
-        check(unsafe {
+        let rc = unsafe {
             cc_fork(
                 c,
                 span(parent)?,
@@ -393,9 +565,8 @@ impl Cache {
                 patches.as_ptr(),
                 patches.len() as u64,
             )
-        })?;
-        check(unsafe { cc_status(c) })?;
-        Ok(())
+        };
+        self.check_publication(rc)
     }
 
     pub fn export(&mut self, ids: &[u32]) -> Result<Option<Vec<u8>>> {
