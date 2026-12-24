@@ -28,7 +28,10 @@ cc_result q4_region_match(cc_cache *cache, const uint32_t *ids, uint64_t count,
         parent.hit = (cc_result){0, 0};
     for (uint64_t i = 0; i < parent.hit.tokens; ++i) parent.ids[i] = ids[i];
     const uint8_t *src = parent.payload;
-    for (uint64_t i = 0; i < parent.hit.bytes; ++i) host[i] = src[i];
+    /* The dual-mapped staging area is disjoint from the cache. Keep
+       the bound local so byte stores cannot force a reload per byte. */
+    const uint64_t bytes = parent.hit.bytes;
+    for (uint64_t i = 0; i < bytes; ++i) host[i] = src[i];
     return parent.hit;
 }
 
