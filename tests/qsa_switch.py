@@ -21,7 +21,7 @@ def inputs(mock):
     if mock:
         return {k: (b"a" if k in "AXY" else k.encode()) * n + b"?" for k, n in CUT.items()}
     return {k: prompts(False, groups)["A" if k in "AXY" else k]
-            for k, groups in zip("AXYBC", (511, 640, 895, 150, 150))}
+            for k, groups in zip("AXYBC", (512, 640, 895, 150, 150))}
 
 
 def command(args):
