@@ -1,7 +1,7 @@
 # make -C llm-asm -f regions.mk [FIXTURE=1] all
 override Q4_PAGED := 1
 REGION_MODE := $(if $(filter prefix,$(Q4_PROFILE)),-prefix)$(if $(filter 1,$(FIXTURE)),-fixture)
-override OUT := build/regions$(REGION_MODE)$(if $(filter 1,$(Q4_SAVE_STATUS)),-status)$(if $(filter 1,$(Q4_QSA)),-qsa)
+override OUT := build/regions$(REGION_MODE)$(if $(filter 1,$(Q4_SAVE_STATUS)),-status)$(if $(filter 1,$(Q4_QSA)),-qsa)$(if $(filter 1,$(Q4_AUDIT)),-audit)
 override CORE := $(abspath build/q4-regions$(if $(filter prefix,$(Q4_PROFILE)),-prefix).o)
 include Makefile
 FLAGS += -DQ4_REGIONS
@@ -22,6 +22,22 @@ endif
 
 $(CORE): $(ADAPTER) $(PAGED)
 	$(LD) -r -o $@ $(ADAPTER) --whole-archive $(PAGED) --no-whole-archive
+
+
+.PHONY: test-qsa-audit
+QSA_MOCK := FIXTURE=1 Q4_PROFILE=prefix Q4_PAGED=1 Q4_QSA=1 Q4_AUDIT=1
+WHOLE := build/prefix-paged-fixture-2-qsa-audit/mock
+INDEXED := build/regions-prefix-fixture-qsa-audit/mock
+TRIAL := PYTHONPATH=../bindings/python python3 -B ../tests/qsa_switch.py --mock --audit
+
+test-qsa-audit:
+	$(MAKE) $(QSA_MOCK) $(WHOLE)
+	$(MAKE) -f regions.mk $(QSA_MOCK) $(INDEXED)
+	$(TRIAL) $(WHOLE) cold > build/qsa-cold.json
+	$(TRIAL) $(WHOLE) full --control build/qsa-cold.json > build/qsa-full.json
+	$(TRIAL) $(INDEXED) regions --control build/qsa-cold.json --whole build/qsa-full.json > build/qsa-regions.json
+	$(TRIAL) $(INDEXED) policy --control build/qsa-cold.json --whole build/qsa-full.json > build/qsa-policy.json
+	$(TRIAL) $(INDEXED) regions --cancel --control build/qsa-cold.json --whole build/qsa-full.json > build/qsa-cancel.json
 
 .PHONY: test-plan test-prefix-regions
 test-prefix-regions:

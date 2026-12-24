@@ -27,9 +27,6 @@ extern cc_create, cc_match, cc_put
 %if Q4_SLOTS != 2
 %error The paged prefix controller reserves two RAM states
 %endif
-%ifdef Q4_AUDIT
-%error The paged prefix controller cannot borrow again during restore
-%endif
 %ifdef ABI_PREFETCH
 %error The paged prefix controller requires synchronous ABI requests
 %endif
@@ -497,6 +494,11 @@ q4_audit_restore:
     call q4_transfer
     cmp rax,r12
     jne bad_shape
+%ifdef Q4_REGIONS
+    extern q4_region_source
+    call q4_region_source
+    mov rsi,rax
+%else
     sub rsp,16
     mov rdi,[q4_cache]
     mov esi,text_ids
@@ -508,6 +510,7 @@ q4_audit_restore:
     add rsp,16
     cmp rdx,r12
     jne bad_shape
+%endif
     mov rdi,[q4_host]
     mov rcx,r12
     repe cmpsb
@@ -665,6 +668,7 @@ q4_prefill:
     cmp rdx,[q4_target]
     cmova rdx,[q4_target]
 %ifdef Q4_REGIONS
+    Q4_STAMP 0
     xor r9d,r9d
 %ifdef SERVE_PREFIX
     cmp byte [q4_priced],0
@@ -678,7 +682,10 @@ q4_prefill:
     test rdx,rdx
     setz byte [q4_skip_save]
     test rax,rax
-    jz .miss
+    jnz .chosen
+    Q4_STAMP 1
+    jmp .miss
+.chosen:
     mov rdi,[q4_cache]
     mov esi,text_ids
     mov rdx,rax
@@ -691,6 +698,7 @@ q4_prefill:
 %ifdef Q4_REGIONS
     extern q4_region_match
     call q4_region_match
+    Q4_STAMP 1
 %else
     Q4_STAMP 0
     call cc_match
@@ -779,12 +787,21 @@ q4_prefill:
     mov r9,[q4_cached]
     push rax
     push q4_regions
+    Q4_STAMP 0
     call q4_region_put
+    Q4_STAMP 4
     add rsp,16
 %else
     Q4_STAMP 0
     call cc_put                     ; a failed save still leaves a valid graph
     Q4_STAMP 4
+%endif
+%ifdef Q4_AUDIT
+%ifdef Q4_PAGED
+    ; Kind 5: 0 rejected, 1 whole, 2 appended. No cache operation here.
+    mov edi,5
+    call q4_event
+%endif
 %endif
 %ifdef Q4_SAVE_STATUS
     call q4_save_event

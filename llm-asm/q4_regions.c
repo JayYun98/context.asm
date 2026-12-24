@@ -32,6 +32,11 @@ cc_result q4_region_match(cc_cache *cache, const uint32_t *ids, uint64_t count,
     return parent.hit;
 }
 
+/* Audit the same borrowed bytes without invalidating the extension parent. */
+const void *q4_region_source(void) {
+    return parent.payload;
+}
+
 static int partition(cc_region *out, const Q4Region *plan, uint64_t n,
                      const uint8_t *child, uint64_t bytes, uint64_t count) {
     const Q4Header *old = parent.payload, *next = (const void *)child;
@@ -93,5 +98,5 @@ uint64_t q4_region_put(cc_cache *cache, const uint32_t *ids, uint64_t count,
         !partition(regions, plan, n, child, bytes, count))
         return cc_put(cache, ids, count, child, bytes);
     return cc_capture_regions(cache, (cc_span){parent.ids, restored}, (cc_span){ids, count},
-                              regions, n + 1) == 0;
+                              regions, n + 1) == 0 ? 2 : 0;
 }

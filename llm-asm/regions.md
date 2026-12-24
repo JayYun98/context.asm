@@ -30,7 +30,9 @@ llm-asm/build/regions-prefix-qsa/qwen35 -m "$MODEL" --ple-gguf "$PLE" --gpu 0 \
 Use the default SM86 engine and two RAM states. The store binds eight
 keys on FD 3. Without a valid directory it keeps checkpoints in RAM.
 The [indexed profile](README.md#indexed-checkpoints) requires FP16 K/V
-and chunks divisible by four. Audit readback and async prefetch are
+and chunks divisible by four. For a separate device readback build, add
+`Q4_AUDIT=1`. Run `make -C llm-asm -f regions.mk test-qsa-audit` for the
+simulated switch, cancellation, restart and byte checks. Async prefetch is
 unavailable in this build. Use the regular Makefile with
 `Q4_PROFILE=prefix Q4_PAGED=1 Q4_QSA=1` for whole saves.
 
