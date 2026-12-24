@@ -97,3 +97,26 @@ edits, accepted cuts and actual reuse. The report shows:
 A negative difference on this workload alone does not justify new defaults.
 Check variation, p95, actual hits and eviction counts on representative recorded
 sessions. No GPU, device pricing or automatic adoption is covered here.
+
+## Stories15M replay after the page changes
+
+The commands above ran with Stories15M Q8_0 after the [reopen change](../ordinary-kv/REOPEN.md)
+on a Linux x86-64 guest under Rosetta. Five switch trials fit the prices;
+five separate example trials per policy gave 40 delivered requests each.
+Times in ms. Generation and wall are median sums per trial; p95 pools
+delivered requests. Wall includes model reload and store setup.
+
+| Policy | Generation | Delivered TTFT p95 | Worker wall | Reused tokens per trial (median) |
+|---|---:|---:|---:|---:|
+| Off | 708.949 | 72.655 | 868.092 | 0 |
+| Last cut | 589.972 | 65.276 | 925.723 | 256 |
+| Fixed prices | 573.775 | 66.743 | 908.006 | 288 |
+| Fitted prices | 573.160 | 66.230 | 908.050 | 288 |
+
+Compared with fixed prices, the paired generation difference was −0.067 ms
+(median, range −7.626 to +2.140 ms). Both policies had median counts of
+nine publications, six evictions and one file hit. The prior run before
+the page changes also crossed zero (+2.084 ms, range −35.645 to +50.352 ms
+against last cut). The runs were not paired across revisions. This example
+does not justify enabling fitted prices by default: last cut had the lowest
+p95, and off had the lowest wall time including process restarts.

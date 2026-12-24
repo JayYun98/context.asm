@@ -29,6 +29,8 @@ def summarize(paths):
         monitor = samples(path.with_name("monitor.csv"))
         for line in path.read_text().splitlines():
             run = json.loads(line)
+            if "cancel_after" in run:
+                raise ValueError("cancellation diagnostics are not complete switch traces")
             if run["mock"] or set(run["profiles"]) != set(MODES):
                 raise ValueError("expected all six hardware modes")
             groups, audit = run.get("groups", 270), run["audit"]
@@ -43,6 +45,8 @@ def summarize(paths):
                 raise ValueError("incomplete or short control")
             for mode, profile in run["profiles"].items():
                 rows = profile["requests"]
+                if any(r.get("cancelled") for r in rows):
+                    raise ValueError("interrupted request in a complete switch trace")
                 keys = "".join(r["prompt"] for r in rows)
                 if keys != "".join(PHASES) or [r["cached"] for r in rows] != expected(mode, counts, 512):
                     raise ValueError((trial, mode, "order or READY mismatch"))

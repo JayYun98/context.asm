@@ -14,6 +14,10 @@ def frame(kind, req, payload=b""):
     return struct.pack("<IIQ", kind, len(payload), req) + payload
 
 
+def snapshots(folder):
+    return {p.name: p.read_bytes() for p in Path(folder).iterdir()}
+
+
 def check(cases, flag="enabled", directory=None):
     requests = bytearray()
     offsets = []
@@ -71,6 +75,8 @@ long = b"x" * 2052
 check([(a, 0), (a, 0), (long, 0), (long, 0)], "qsa")
 if "-qsa" in Path(exe).parent.name:
     check([(a, 0), (a, 0)], "Unaligned")
+    check([(a, 0), (a, 0, 0.5), (a, 8)], "Indexed")
+    check([(a, 0), (a, 0)], "MtpIndexed")
     for n in (2051, 2052, 2053, 2561):
         prompt = b"x" * n
         cut = (n - 1) // 4 * 4
@@ -78,6 +84,11 @@ if "-qsa" in Path(exe).parent.name:
         if mode.startswith("disk"):
             with tempfile.TemporaryDirectory(dir="build") as folder:
                 check([(prompt, 0)], "Indexed", folder)
+                saved = snapshots(folder)
+                check([(prompt, 0, 0.5)], "Indexed", folder)
+                check([(prompt, 0), (prompt, 0)], "MtpIndexed", folder)
+                if not saved or snapshots(folder) != saved:
+                    raise AssertionError("indexed bypass changed checkpoints")
                 check([(prompt, cut)], "Indexed", folder)
                 check([(prompt, 0)], "Host", folder)
 print("Prefix ABI OK: cold, A/B/A, VRAM leaf and parent, invalidation, FP16/32, sampling, MTP, QSA")

@@ -33,7 +33,11 @@ def exchange(child, kind, request, payload=b""):
     return reply, read(size)
 
 
-def run(cmd, prompts, limit, directory=None, *, allow_full=False, times=None):
+def run(cmd, prompts, limit, directory=None, *, allow_full=False, times=None, cancel=None):
+    # Keys are one-based ABI request IDs, values are delivered token counts.
+    cancel = cancel or {}
+    if any(not 1 <= req <= len(prompts) or not 0 < n < limit for req, n in cancel.items()):
+        raise ValueError("cancellation must interrupt an active request")
     if directory:
         cmd = ["sh", "-c", 'dir=$1; shift; exec "$@" 3<"$dir"', "test", directory, *cmd]
     child = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
@@ -49,15 +53,23 @@ def run(cmd, prompts, limit, directory=None, *, allow_full=False, times=None):
             if count < 1 or not 0 <= cached <= count or (cached == count and not allow_full):
                 raise ValueError((count, cached))
             pieces = []
+            stop = cancel.get(i)
             for _ in range(limit + 1):
                 kind, piece = exchange(child, 0x1002, i)
                 if kind == 0x1103 and not piece:
+                    if stop:
+                        raise ValueError(("END before CANCEL", i, len(pieces), stop))
                     break
                 if kind != 0x1102:
                     raise ValueError(("NEXT", kind))
                 if not pieces:
                     first_ns = time.monotonic_ns()
                 pieces.append(piece)
+                if len(pieces) == stop:
+                    kind, ack = exchange(child, 0x1003, i)
+                    if kind != 0x1104 or ack:
+                        raise ValueError(("CANCEL acknowledgement", i, kind, len(ack)))
+                    break
             else:
                 raise ValueError("missing END")
             if not pieces or not any(pieces):
@@ -66,6 +78,8 @@ def run(cmd, prompts, limit, directory=None, *, allow_full=False, times=None):
                 times.append({"begin_us": (ready_ns - start) // 1000,
                               "ttft_us": (first_ns - start) // 1000,
                               "request_us": (time.monotonic_ns() - start) // 1000})
+                if stop:
+                    times[-1]["cancelled"] = True
             results.append((count, cached, pieces))
         if times is not None:
             # Sample after the last reply while the worker still owns its mappings.

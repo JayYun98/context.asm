@@ -19,10 +19,18 @@ A checked item has evidence at the stated boundary. A device fixture does not es
 - [x] [Distinguish RAM acceptance from disk publication](llm-asm/README.md#observe-individual-save-attempts). Exercise bind failure, file-size limits and restart with simulated GPU transfers.
 - [x] [Isolate six Qwen4 tier configurations](llm-asm/README.md#compare-tiers-in-one-prefix-binary) in one executable. Run `make integration-prefix` with the patched ABI controller and a mock device.
 
+## Evidence from the next round
+
+- [x] **GPU switch:** [six modes on one RTX 4090](benchmarks/qwen4/SWITCH.md), with separate timing and audit runs. Compare READY, TOKEN pieces, numeric IDs, restored device bytes and sampled memory. Indexed Qwen4, FP16 KV, greedy, no MTP. A repeat favors VRAM; returning to A after B benefits from two additional RAM slots.
+- [x] **Hybrid state:** exercise incremental KV plus replacement PLE, convolution and SSM on the [legacy paged fixture](llm-asm/regions.md). Separately audit raw and pooled QSA state across the sparse boundary on the pinned prefix build. The hardware result does not cover incremental capture.
+- [x] **Cancellation:** [interrupt live ABI requests](llm-asm/README.md#cancellation-recovery) before a repeat, a switch and a worker restart. Check the six modes against an uninterrupted control with simulated GPU state. Confirm indexed MTP and sampling requests bypass checkpoints.
+- [x] **Placement:** [fit and replay costs offline](benchmarks/calibration/README.md) on Stories15M. Compare against simpler choices on a separate, hand-written coding trace. Charge discarded work and process reload separately. Keep pricing opt-in.
+- [x] **Ordinary KV:** [compare with pinned kvpack](benchmarks/ordinary-kv/README.md) on identical synthetic KV inputs, varying size, append fraction and catalog size. Measure the effect of skipping full staging on [writes and live hits](benchmarks/ordinary-kv/COPY.md) and [restart](benchmarks/ordinary-kv/REOPEN.md) in a local Linux guest.
+
 ## Next decisions, in order
 
-- [ ] **GPU switch:** run the [same trace](tests/qwen4_switch.py) with one physical GPU and compatible weights. Keep cold, VRAM, RAM, host plus file and combined paths separate. Compare TOKEN pieces and READY counts first. Add numeric ID and device-state probes before claiming internal parity. Measure GPU time, peak VRAM and host memory.
-- [ ] **Calibration:** fit page and token costs per engine and length. Validate on held-out coding traces. Include middle edits, one-off prompts, eviction, cancellation, model reload, write cost and p95. Retain explicit configuration until automatic pricing beats the best simpler path.
-- [ ] **Hybrid integration:** connect region capture to an engine with a verified layout. Check parent identity, PLE, convolution and SSM against full captures after restart. Exercise QSA raw and pooled state on both sides of the sparse boundary before enabling it. Verify MTP and sampling separately.
-- [ ] **Ordinary KV comparison:** match kvpack's durability on the same CPU and NVMe. Vary size (128 MiB, 512 MiB, 1 GiB), changed fraction (1%, 10%, 50%), and catalog size (1, 16, 256, 1,024). Separate RAM hits, OS cache and physical reads.
+- [ ] **Admission and placement:** test on independently recorded coding sessions with session-level splits. Include edits, displacement, cancellations and reload. Require lower total time without a p95 regression before changing defaults.
+- [ ] **GPU:** validate interrupted generation and longer inputs on hardware. Measure kernel time and peak allocation separately from sampled device utilization. Compare lazy or selective saves against always saving on misses.
+- [ ] **Hybrid scope:** verify indexed incremental capture on device against full checkpoints. Keep sampled and MTP requests cold until separate state and continuation checks pass.
+- [ ] **Storage:** compare matched durability and integrity settings on native x86-64 with a common NVMe. Separate OS cache hits from verified physical reads. Revisit peak RSS and multi-cut work on long appends.
 - [ ] **Distribution:** decide project licensing with the maintainer. Keep upstream notices and optional build requirements visible.

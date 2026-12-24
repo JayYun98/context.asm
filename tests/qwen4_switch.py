@@ -19,6 +19,7 @@ MODES = {
     "combined-file": (["--context-cache"], "enabled"),
 }
 PHASES = ("AABABCDA", "AX")
+CANCEL_AT = (0, 2, 7)  # before a repeat, a switch, and worker restart
 
 
 def prompts(mock, groups=270):
@@ -76,7 +77,7 @@ def read_audit(path, results, times):
         raise AssertionError("unexpected audit record")
 
 
-def replay(args, mode, root):
+def replay(args, mode, root, cancel_after=0):
     flags, fixture = MODES[mode]
     cmd = [args.engine.resolve(), fixture] if args.mock else [
         args.engine.resolve(), "-m", args.model.resolve(), "--ple-gguf", args.ple.resolve(),
@@ -88,11 +89,13 @@ def replay(args, mode, root):
     data = prompts(args.mock, getattr(args, "groups", 270))
     path = root if mode.endswith("-file") else None
     workers = []
-    for phase in PHASES:
+    for wi, phase in enumerate(PHASES):
+        # Skip the warmup. Never cancel the second worker's recovery probe.
+        cancel = {j+2: cancel_after for j in CANCEL_AT} if cancel_after and wi == 0 else None
         times = []
         start = monotonic_ns()
         results = run(cmd, [b"?", *(data[k] for k in phase)], args.steps, path,
-                      allow_full=True, times=times)
+                      allow_full=True, times=times, cancel=cancel)
         wall = (monotonic_ns() - start) // 1000
         if results[0][1] or len(results) != len(phase) + 1:
             raise ValueError("unexpected warmup or incomplete phase")
@@ -117,13 +120,15 @@ def audit_calls(mode, i, counts, chunk, hit, times, key):
         raise AssertionError((mode, i, key, "unexpected calls or transfer", calls))
 
 
-def verify(trial, mock, audit=False):
+def verify(trial, mock, audit=False, *, control=None, cancel_after=0):
     ids = {}
     checked = {}
     reference = {}
     counts = {}
     chunk = 4 if mock else 512
-    for _, _, rows in trial["off"]:
+    if cancel_after and (control is None or not audit):
+        raise ValueError("cancellation requires an uninterrupted audited control")
+    for _, _, rows in (trial["off"] if control is None else control):
         for key, (count, hit, pieces), times in rows:
             if audit and ids.setdefault(key, times["ids"]) != times["ids"]:
                 raise AssertionError(("unstable control IDs", key))
@@ -138,16 +143,24 @@ def verify(trial, mock, audit=False):
         for wi, (_, _, rows) in enumerate(workers):
             for key, (count, hit, pieces), times in rows:
                 want = expected_hits[len(trace)]
-                if count != counts[key] or hit != want or pieces != reference[key]:
+                stop = cancel_after if cancel_after and len(trace) in CANCEL_AT else None
+                if stop and len(reference[key]) <= stop:
+                    raise AssertionError((mode, wi, key, "control too short to interrupt"))
+                if bool(stop) != times.get("cancelled", False) or (stop and len(pieces) != stop):
+                    raise AssertionError((mode, wi, key, "missing or unexpected cancellation"))
+                same = pieces == reference[key][:stop]
+                if count != counts[key] or hit != want or not same:
                     raise AssertionError((mode, wi, key, "count", count, "hit", hit, "wanted", want,
-                                          "same pieces", pieces == reference[key]))
+                                          "same pieces", same))
                 digest = hashlib.sha256(b"".join(struct.pack("<I", len(p)) + p for p in pieces))
                 row = {"worker": wi, "prompt": key, "tokens": count, "cached": hit,
                        "pieces": len(pieces), "sha256": digest.hexdigest()}
                 if audit:
                     readback = times["device_bytes"]
                     audit_calls(mode, len(trace), counts, chunk, hit, times, key)
-                    if (times["ids"] != ids[key] or
+                    if stop:
+                        row["cancelled"] = True
+                    if (times["ids"] != ids[key][:stop] or
                             (readback and checked.setdefault(hit, readback) != readback)):
                         raise AssertionError((mode, wi, key, "ID or readback mismatch", readback))
                     calls = times["calls"]
@@ -180,7 +193,11 @@ def main():
     cli.add_argument("--paired", action="store_true",
                      help="run cold first, reversing the five cache modes on odd trials")
     cli.add_argument("--label", help="share a build label between audit and timed runs")
+    cli.add_argument("--cancel-after", type=int, metavar="N",
+                     help="audit recovery after cancelling three requests at token N")
     args = cli.parse_args()
+    if args.cancel_after is not None and (not args.audit or not 0 < args.cancel_after < args.steps):
+        cli.error("--cancel-after requires --audit and 0 < N < steps")
     if not 128 <= args.groups <= 900 or (args.mock and args.groups != 270):
         cli.error("groups must be 128..900 for hardware or 270 for the fixture")
     if (args.mock and (args.model or args.ple)) or (not args.mock and not (args.model and args.ple)):
@@ -191,6 +208,10 @@ def main():
     binary = hashlib.sha256(args.engine.read_bytes()).hexdigest()
     for i in range(args.trials):
         trial = {}
+        control = None
+        if args.cancel_after:
+            with tempfile.TemporaryDirectory() as folder:
+                control = replay(args, "off", folder)
         j = i % len(names)
         order = names[j:] + names[:j]
         if args.paired:
@@ -199,12 +220,15 @@ def main():
         for mode in order:
             start = time_ns()
             with tempfile.TemporaryDirectory() as folder:
-                trial[mode] = replay(args, mode, folder)
+                trial[mode] = replay(args, mode, folder, args.cancel_after)
             spans[mode] = [start, time_ns()]
-        result = verify(trial, args.mock, args.audit)
+        result = verify(trial, args.mock, args.audit,
+                        control=control, cancel_after=args.cancel_after)
         meta = {} if args.mock else {"span": spans}
         if args.label:
             meta["side"] = args.label
+        if args.cancel_after:
+            meta["cancel_after"] = args.cancel_after
         print(json.dumps({"trial": i, "mock": args.mock, "binary_sha256": binary,
                           "steps": args.steps, "audit": args.audit, "groups": args.groups,
                           "profiles": result, **meta}), flush=True)
