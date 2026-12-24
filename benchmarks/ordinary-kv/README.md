@@ -8,6 +8,9 @@ model execution. A fresh working directory and key belong to just one case.
 Use a scratch filesystem with several GiB free. The large cases also need
 several GiB of RAM. Start with `--sizes 4 --catalog 1 16 --trials 1`.
 
+The baseline below predates two optimizations. See the paired trials for
+[puts and live restore](COPY.md) and [file restore after restart](REOPEN.md).
+
 ## Build and run
 
 Use Linux x86-64, Python 3.9+, NASM, GNU make, a C compiler, Git and Cargo
