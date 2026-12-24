@@ -110,9 +110,13 @@ to check delivered numeric IDs, call order, and a device round trip for each
 host restore. FD 4 carries a stream of little-endian request, kind and value
 records (`u32, u32, i64`). Kind zero is an ID or a negative byte count after
 comparison; kinds 1–4 time lookup, restore, capture and put in nanoseconds.
+The paged binary also emits kind 5 after a put (0 rejected, 1 whole,
+2 incremental). On the region path, readback compares against the original
+borrow so the audit cannot invalidate the parent before an extension.
 A short write or failed comparison stops the diagnostic build. The audit
 changes the workload; collect TTFT without it. The [4090 switch report](../benchmarks/qwen4/SWITCH.md)
 includes reproduction commands, boundary cases and the first file read cost.
+For the paged adapter see the [indexed device comparison](../benchmarks/qwen4/QSA.md).
 
 ### Cancellation recovery
 

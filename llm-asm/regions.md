@@ -30,7 +30,9 @@ llm-asm/build/regions-prefix-qsa/qwen35 -m "$MODEL" --ple-gguf "$PLE" --gpu 0 \
 Use the default SM86 engine and two RAM states. The store binds eight
 keys on FD 3. Without a valid directory it keeps checkpoints in RAM.
 The [indexed profile](README.md#indexed-checkpoints) requires FP16 K/V
-and chunks divisible by four. Audit readback and async prefetch are
+and chunks divisible by four. For a separate device readback build, add
+`Q4_AUDIT=1`. Run `make -C llm-asm -f regions.mk test-qsa-audit` for the
+simulated switch, cancellation, restart and byte checks. Async prefetch is
 unavailable in this build. Use the regular Makefile with
 `Q4_PROFILE=prefix Q4_PAGED=1 Q4_QSA=1` for whole saves.
 
@@ -105,5 +107,7 @@ The [prefix fixture](../tests/test_q4_region_prefix.py) extends 2,048 tokens
 to 2,052 and checks four appends, the complete payload, restart and a rejected
 save. The [legacy fixture](../tests/test_q4_regions.py) covers FP16 and FP32.
 Both use simulated DMA. Each admitted save still transfers the entire GPU snapshot.
-These checks do not establish GPU parity or a speedup. MTP and sampled
-requests bypass the cache.
+The [4090 results](../benchmarks/qwen4/QSA.md) separately check saved
+bytes, device state and greedy IDs for the indexed prefix profile. They
+include both the host staging comparison and the cost of skipping saves.
+MTP and sampled requests bypass the cache.

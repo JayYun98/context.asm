@@ -26,8 +26,8 @@ endif
 ifneq ($(Q4_QSA),1)
 $(error The paged prefix build requires Q4_QSA=1)
 endif
-ifneq ($(filter 1,$(Q4_AUDIT) $(ABI_PREFETCH)),)
-$(error The paged prefix build does not support audit or async prefetch)
+ifeq ($(ABI_PREFETCH),1)
+$(error The paged prefix build does not support async prefetch)
 endif
 endif
 ifneq ($(strip $(SASS_DEFINES) $(GGML_COMMON)),)
@@ -104,7 +104,9 @@ $(MOCK): mock.asm mock_prefix.inc $(DEPS) $(CORE) $(DOMAIN) | $(OUT)
 	ld -static -nostdlib -z noexecstack -o $@ $@.o $(CORE)
 
 test: $(MOCK)
-ifeq ($(Q4_AUDIT),1)
+ifeq ($(Q4_AUDIT)$(Q4_PAGED),11)
+	$(MAKE) -f regions.mk test-qsa-audit
+else ifeq ($(Q4_AUDIT),1)
 	python3 -B ../tests/qwen4_switch.py $(MOCK) --mock --audit --steps 3 > $(OUT)/audit.jsonl
 	python3 -B ../tests/qwen4_switch.py $(MOCK) --mock --audit --steps 3 --cancel-after 1 > $(OUT)/cancel.jsonl
 else

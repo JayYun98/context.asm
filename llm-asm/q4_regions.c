@@ -28,8 +28,34 @@ cc_result q4_region_match(cc_cache *cache, const uint32_t *ids, uint64_t count,
         parent.hit = (cc_result){0, 0};
     for (uint64_t i = 0; i < parent.hit.tokens; ++i) parent.ids[i] = ids[i];
     const uint8_t *src = parent.payload;
-    for (uint64_t i = 0; i < parent.hit.bytes; ++i) host[i] = src[i];
+    /* The dual-mapped staging area is disjoint from the cache. Keep
+       the bound local so byte stores cannot force a reload per byte. */
+    const uint64_t bytes = parent.hit.bytes;
+    for (uint64_t i = 0; i < bytes; ++i) host[i] = src[i];
     return parent.hit;
+}
+
+/* Audit the same borrowed bytes without invalidating the extension parent. */
+const void *q4_region_source(void) {
+    return parent.payload;
+}
+
+/* Compare the preserved K/V and index history exactly. Load only complete
+   blocks; a mismatching byte anywhere forces a whole snapshot. */
+static int same_history(const uint8_t *a, const uint8_t *b, uint64_t bytes) {
+    typedef uint64_t Block __attribute__((vector_size(16), aligned(1), may_alias));
+    while (bytes >= 64) {
+        const Block *x = (const Block *)a, *y = (const Block *)b;
+        Block changed = (x[0] ^ y[0]) | (x[1] ^ y[1]) |
+                        (x[2] ^ y[2]) | (x[3] ^ y[3]);
+        if (changed[0] | changed[1]) return 0;
+        a += 64;
+        b += 64;
+        bytes -= 64;
+    }
+    for (uint64_t i = 0; i < bytes; ++i)
+        if (a[i] != b[i]) return 0;
+    return 1;
 }
 
 static int partition(cc_region *out, const Q4Region *plan, uint64_t n,
@@ -64,8 +90,7 @@ static int partition(cc_region *out, const Q4Region *plan, uint64_t n,
             if (fixed || stride > (bytes - c) / count) return 0;
             uint64_t keep = stride * parent.hit.tokens, total = stride * count;
             if (keep > parent.hit.bytes - p) return 0;
-            for (uint64_t j = 0; j < keep; ++j)
-                if (src[p + j] != child[c + j]) return 0;
+            if (!same_history(src + p, child + c, keep)) return 0;
             out[i + 1] = (cc_region){CC_REGION_APPEND, p, keep, child + c + keep, total - keep};
             p += keep;
             c += total;
@@ -93,5 +118,5 @@ uint64_t q4_region_put(cc_cache *cache, const uint32_t *ids, uint64_t count,
         !partition(regions, plan, n, child, bytes, count))
         return cc_put(cache, ids, count, child, bytes);
     return cc_capture_regions(cache, (cc_span){parent.ids, restored}, (cc_span){ids, count},
-                              regions, n + 1) == 0;
+                              regions, n + 1) == 0 ? 2 : 0;
 }

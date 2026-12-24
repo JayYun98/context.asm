@@ -5,6 +5,7 @@ Pick the question first. **Restart latency** includes loading a new worker. **Pr
 | Question | Recorded result | Method and data |
 |---|---|---|
 | What happens when B displaces A on a 4090? | Return TTFT 147.87 ms with resident reuse alone, 51.38 ms with RAM behind it. First saves cost more. | [Qwen4 six modes](qwen4/SWITCH.md) |
+| Do indexed appends and selective saves help? | On one 4090 the optimized incremental and whole paths tied. Saving two of five cuts reduced summed TTFT by 13% versus whole in two short trials. | [QSA audits and staging](qwen4/QSA.md) |
 | How much work does an ordinary KV append do? | Measure full versus tail inputs, verified reopens and guest I/O against pinned kvpack. | [Ordinary KV driver and limits](ordinary-kv/README.md) |
 | Does fitting prices beat fixed prices? | Median paired difference −0.067 ms in the coding example; the range crosses zero. | [Stories15M replay](calibration/README.md#stories15m-replay-after-the-page-changes) |
 | Does an earlier cut help after an edit? | 32 extra tokens reused on one edit; 6,400 IDs checked across switches and restarts | [CPU switch trace](switch/REPORT.md) |
