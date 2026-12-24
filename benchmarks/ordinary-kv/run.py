@@ -1,5 +1,6 @@
 """Run a paired ordinary-KV comparison in fresh, disposable directories."""
 import argparse
+import errno
 import json
 import os
 from pathlib import Path
@@ -9,12 +10,39 @@ import tempfile
 
 
 def cold_hint(root):
-    # No global drop_caches. Only evict this case's files, after writeback.
+    # Advice is a request, not an observation of eviction.
+    if not hasattr(os, "posix_fadvise") or not hasattr(os, "POSIX_FADV_DONTNEED"):
+        return "unsupported"
+    status = "no_files"
     for p in root.rglob("*"):
         if p.is_file() and not p.is_symlink():
             with p.open("rb") as f:
-                os.fsync(f.fileno())
-                os.posix_fadvise(f.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+                try:
+                    os.fsync(f.fileno())
+                    os.posix_fadvise(f.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+                except NotImplementedError:
+                    return "unsupported"
+                except OSError as e:
+                    if e.errno not in (errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP, errno.EPERM):
+                        raise
+                    return "unsupported"
+                status = "requested"
+    return status
+
+
+def valid_counter(count):
+    return count is None or (type(count) is int and 0 <= count < 2**64)
+
+
+def read_evidence(count, payload):
+    """Compare only this worker's reopen read_bytes delta with the logical state."""
+    if count is None:
+        return "unavailable"
+    if not valid_counter(count):
+        raise ValueError(f"invalid read_bytes: {count!r}")
+    if count == 0:
+        return "zero"
+    return "partial" if count < payload else "at_least_payload"
 
 
 def describe(store, size, percent, catalog, trial, single):
@@ -42,8 +70,9 @@ def replay(binary, root, store, size, percent, catalog, trial, single):
     with tempfile.TemporaryDirectory(dir=root) as tmp:
         directory = Path(tmp)
         for phase in (("write", "warm") if catalog else ("write", "warm", "advised")):
+            evidence = {}
             if phase == "advised":
-                cold_hint(directory)
+                evidence["advice"] = cold_hint(directory)
             cmd = [str(binary), store, tmp, str(size), str(percent), str(catalog),
                    "write" if phase == "write" else "read", "single" if single else "many"]
             result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
@@ -56,8 +85,10 @@ def replay(binary, root, store, size, percent, catalog, trial, single):
             needed = phases(catalog, percent, phase)
             if set(stats) != needed or len(stats) != sum("phase" in r for r in rows):
                 raise ValueError((case, phase, set(stats), needed))
+            if "reopen" in stats:
+                evidence["read_evidence"] = read_evidence(stats["reopen"]["read_bytes"], case["bytes"])
             yield dict(case, run=phase, stats=stats, peak_kib=rows[-1]["peak_kib"],
-                       cuts=[r["checkpoints"] for r in rows if "checkpoints" in r])
+                       cuts=[r["checkpoints"] for r in rows if "checkpoints" in r], **evidence)
 
 
 def matrix(cli):

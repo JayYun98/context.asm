@@ -10,6 +10,7 @@ from statistics import median
 import subprocess
 import sys
 import tempfile
+import unicodedata
 from time import perf_counter_ns
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "switch"))
@@ -108,10 +109,20 @@ def signature(control):
     return hashlib.sha256(json.dumps(control).encode()).hexdigest()
 
 
+def load_json(text):
+    def unique_keys(pairs):
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise ValueError("duplicate JSON key")
+        return obj
+
+    return json.loads(text, object_pairs_hook=unique_keys)
+
+
 def fit(path, window):
     with path.open() as f:
-        meta = json.loads(next(f))
-        records = [json.loads(line) for line in f]
+        meta = load_json(next(f))
+        records = [load_json(line) for line in f]
     if (set(meta) - {"binary", "model", "trials", "grouped"} or meta.get("grouped") or
             any(not re.fullmatch("[0-9a-f]{64}", meta[k]) for k in ("binary", "model")) or
             meta["trials"] != len(records) or len(records) < MIN_TRIALS):
@@ -166,24 +177,29 @@ def fit(path, window):
                                      for n, group in sorted(lengths.items())})
 
 
+def normalized(prompt):
+    return " ".join(unicodedata.normalize("NFKC", prompt).casefold().split())
+
+
 def workload(path):
-    spec = json.loads(path.read_text())
+    spec = load_json(path.read_text())
     if set(spec) != {"origin", "prompts", "workers"} or spec["origin"] not in ("example", "recorded"):
         raise ValueError("expected example or recorded workload")
     prompts = spec["prompts"]
     if spec["origin"] == "recorded":
-        example = json.loads(Path(__file__).with_name("coding.trace").read_text())
-        if set(prompts.values()).intersection(example["prompts"].values()):
+        example = load_json(Path(__file__).with_name("coding.trace").read_text())
+        examples = {normalized(p)[:64] for p in example["prompts"].values()}
+        if any(normalized(p)[:64] in examples for p in prompts.values()):
             raise ValueError("example prompts cannot be reported as recorded")
     if len(set(prompts.values())) != len(prompts):
         raise ValueError("duplicate prompt aliases")
     for prompt in prompts.values():
         if not prompt.strip() or len(prompt.splitlines()) != 1 or "\n" in prompt or "\r" in prompt:
             raise ValueError("one nonempty line per prompt")
-        normalized = " ".join(prompt.casefold().split())
+        text = normalized(prompt)
         for train in switch.PROMPT.values():
-            prefix = " ".join(train.casefold().split())[:64]
-            if prefix in normalized or prefix.startswith(normalized):
+            prefix = normalized(train)[:64]
+            if prefix in text or prefix.startswith(text):
                 raise ValueError("prompt overlaps switch training family")
     used = set()
     for phase in spec["workers"]:
@@ -199,6 +215,30 @@ def workload(path):
     if used != set(prompts) or len(completed) < 4 or len(set(completed)) < 2:
         raise ValueError("need four completed requests, two prompts and no unused aliases")
     return spec
+
+
+def session_split(path):
+    manifest = load_json(path.read_text())
+    if set(manifest) != {"train", "eval"}:
+        raise ValueError("expected train and eval session maps")
+    sessions = {"train": {}, "eval": {}}
+    ids, prefixes = set(), set()
+    for split, group in sessions.items():
+        if not isinstance(manifest[split], dict) or not manifest[split]:
+            raise ValueError(f"empty or invalid {split} split")
+        for sid, trace in manifest[split].items():
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", sid) or sid.casefold() in ids:
+                raise ValueError("invalid or repeated session ID")
+            ids.add(sid.casefold())
+            spec = workload(path.parent / trace)
+            if spec["origin"] != "recorded":
+                raise ValueError("session splits require recorded workloads")
+            keys = {normalized(p)[:64] for p in spec["prompts"].values()}
+            if keys & prefixes:
+                raise ValueError(f"{sid}: prompt overlaps another session")
+            prefixes.update(keys)
+            group[sid] = spec
+    return sessions
 
 
 def profiles(costs, hits, retain):
@@ -221,7 +261,7 @@ def replay(driver, model, spec, name, flags, directory):
             result = subprocess.run(cmd, input="".join(p + "\n" for p in prompts), encoding="utf8",
                                     stdout=subprocess.PIPE, timeout=240, check=True)
             wall = (perf_counter_ns() - start) // 1000
-            workers.append(dict(wall_us=wall, rows=[json.loads(s) for s in result.stdout.splitlines()]))
+            workers.append(dict(wall_us=wall, rows=[load_json(s) for s in result.stdout.splitlines()]))
     return workers
 
 
@@ -255,9 +295,8 @@ def score(spec, name, workers, costs, controls, window):
     return total, latencies
 
 
-def report(spec, trials, flags, calibration):
-    totals, ttft = defaultdict(list), defaultdict(list)
-    controls, seen = {}, set()
+def checked_trials(spec, trials, flags, calibration, seen, excluded):
+    controls, runs = {}, []
     for trial in trials:
         if set(trial) != set(flags):
             raise ValueError("unpaired profiles")
@@ -265,20 +304,37 @@ def report(spec, trials, flags, calibration):
         if fingerprint in seen:
             raise ValueError("duplicate evaluation trial")
         seen.add(fingerprint)
+        run = {}
         for name in flags:
             costs = {"fixed": STATIC, "fitted": calibration["costs_ns"]}.get(name)
-            total, latencies = score(spec, name, trial[name], costs, controls, calibration["window"])
+            run[name] = score(spec, name, trial[name], costs, controls, calibration["window"])
+        runs.append(run)
+    signatures = {signature(v) for v in controls.values()}
+    if signatures & excluded:
+        raise ValueError("control matches training or another session in length and output IDs")
+    excluded.update(signatures)
+    return controls, runs
+
+
+def p95(times):
+    return sorted(times)[ceil(.95 * len(times)) - 1]
+
+
+def report(spec, trials, flags, calibration):
+    controls, scores = checked_trials(spec, trials, flags, calibration, set(),
+                                      set(calibration["training_controls"]))
+    totals, ttft = defaultdict(list), defaultdict(list)
+    for run in scores:
+        for name, (total, latencies) in run.items():
             totals[name].append(total)
             ttft[name].extend(latencies)
-    if any(signature(v) in calibration["training_controls"] for v in controls.values()):
-        raise ValueError("held-out control matches training length and output IDs")
     metrics = {}
     for name, runs in totals.items():
-        times = sorted(ttft[name])
+        times = ttft[name]
         metrics[name] = dict(generation_us=spread([r["generation_us"] for r in runs]),
                              wall_us=spread([r["wall_us"] for r in runs]),
                              completed=len(times), p50_us=median(times),
-                             p95_us=times[ceil(.95 * len(times)) - 1],
+                             p95_us=p95(times),
                              median_per_trial={k: median(r[k] for r in runs) for k in runs[0]
                                                if k not in ("generation_us", "wall_us")})
     best = min(("off", "last-cut", "fixed"), key=lambda k: metrics[k]["generation_us"]["median"])
@@ -292,35 +348,96 @@ def report(spec, trials, flags, calibration):
                                                     for a, b in zip(totals["fitted"], totals[best])]))
 
 
+def paired(runs, baseline):
+    metrics = {}
+    for name in runs[0]:
+        total = Counter()
+        times = []
+        deltas = defaultdict(list)
+        for run in runs:
+            counts, latencies = run[name]
+            base, reference = run[baseline]
+            total.update(counts)
+            times.extend(latencies)
+            for key in ("generation_us", "wall_us"):
+                deltas[key].append(counts[key] - base[key])
+            deltas["p95_us"].append(p95(latencies) - p95(reference))
+        metrics[name] = dict(generation_us=total["generation_us"], wall_us=total["wall_us"],
+                             completed=len(times), p95_us=p95(times), wasted_us=total["wasted_us"],
+                             evictions=total["evictions"], reused_tokens=total["reused_tokens"],
+                             paired_delta={key: spread(xs) for key, xs in deltas.items()})
+    for row in metrics.values():
+        row["delta"] = {k: row[k] - metrics[baseline][k] for k in row["paired_delta"]}
+    return metrics
+
+
+def session_report(sessions, train, trials, flags, calibration, baseline):
+    if set(train) != set(sessions["train"]) or any(set(t) != set(sessions["eval"]) for t in trials):
+        raise ValueError("incomplete or unexpected sessions")
+    seen, excluded = set(), set(calibration["training_controls"])
+    for sid, spec in sessions["train"].items():
+        checked_trials(spec, [{"off": train[sid]}], ("off",), calibration, seen, excluded)
+    by_session, pooled = {}, []
+    for sid, spec in sessions["eval"].items():
+        _, runs = checked_trials(spec, [t[sid] for t in trials], flags, calibration, seen, excluded)
+        by_session[sid] = paired(runs, baseline)
+        pooled.extend(runs)
+    return dict(by_session=by_session, overall=paired(pooled, baseline))
+
+
 def evaluate(args, calibration):
-    spec = workload(args.trace)
+    trace, results = args.sessions or args.evaluate
     flags = profiles(calibration["costs_ns"], args.hits, args.retain)
-    meta = dict(fit=calibration, workload_sha256=digest(args.trace), flags=flags, trials=args.trials)
+    meta = dict(fit=calibration, flags=flags, trials=args.trials)
+    if args.sessions:
+        sessions = session_split(trace)
+        specs = sessions["eval"]
+        meta.update(workload_sha256=signature(sessions), baseline="fixed",
+                    sessions={k: list(v) for k, v in sessions.items()})
+    else:
+        specs = {None: workload(trace)}
+        meta = dict(fit=calibration, workload_sha256=digest(trace), flags=flags, trials=args.trials)
     if args.run:
         if [digest(p) for p in args.run] != [calibration["binary"], calibration["model"]]:
             raise ValueError("driver or model differs from training")
-        with args.results.open("x") as out:
+        with results.open("x") as out:
             print(json.dumps(meta), file=out)
+            if args.sessions:
+                train = {sid: replay(*args.run, spec, "off", [], results.parent)
+                         for sid, spec in sessions["train"].items()}
+                print(json.dumps(train, separators=(",", ":")), file=out)
             names = list(flags)
             for i in range(args.trials):
                 j = i % len(names)
-                trial = {k: replay(*args.run, spec, k, flags[k], args.results.parent)
-                         for k in names[j:] + names[:j]}
-                print(json.dumps(trial, separators=(",", ":")), file=out, flush=True)
-    with args.results.open() as f:
-        if json.loads(next(f)) != meta:
+                trial = {sid: {k: replay(*args.run, spec, k, flags[k], results.parent)
+                               for k in names[j:] + names[:j]} for sid, spec in specs.items()}
+                print(json.dumps(trial if args.sessions else trial[None], separators=(",", ":")),
+                      file=out, flush=True)
+    with results.open() as f:
+        if load_json(next(f)) != meta:
             raise ValueError("evaluation provenance, workload or flags differ")
-        trials = [json.loads(line) for line in f]
+        if args.sessions:
+            train = load_json(next(f))
+        trials = [load_json(line) for line in f]
     if len(trials) != args.trials:
         raise ValueError("incomplete evaluation")
-    return dict(meta, comparison=report(spec, trials, flags, calibration))
+    if args.sessions:
+        comparison = session_report(sessions, train, trials, flags, calibration, meta["baseline"])
+    else:
+        comparison = report(specs[None], trials, flags, calibration)
+    return dict(meta, comparison=comparison)
 
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("training", type=Path, help="full switch JSONL")
+    cli.add_argument("training", type=Path, nargs="?", help="full switch JSONL")
     cli.add_argument("--window", type=int, nargs=2, default=[1, 497], metavar=("MIN", "MAX"))
-    cli.add_argument("--evaluate", type=Path, nargs=2, metavar=("TRACE", "RESULTS"))
+    mode = cli.add_mutually_exclusive_group()
+    mode.add_argument("--check-sessions", type=Path, metavar="MANIFEST",
+                      help="validate recorded train/eval traces without a model")
+    mode.add_argument("--sessions", type=Path, nargs=2, metavar=("MANIFEST", "RESULTS"),
+                      help="replay or verify a recorded session split against fixed prices")
+    mode.add_argument("--evaluate", type=Path, nargs=2, metavar=("TRACE", "RESULTS"))
     cli.add_argument("--run", type=Path, nargs=2, metavar=("DRIVER", "MODEL"),
                      help="collect new evaluation results instead of reading them")
     cli.add_argument("--trials", type=int, default=5)
@@ -330,15 +447,22 @@ def main():
     try:
         if not 1 <= args.window[0] <= args.window[1] <= 497:
             raise ValueError("invalid prompt token window")
+        if args.check_sessions:
+            if args.training or args.run or args.hits is not None or args.retain is not None:
+                raise ValueError("use --check-sessions with only a manifest")
+            sessions = session_split(args.check_sessions)
+            print(json.dumps({k: list(v) for k, v in sessions.items()}))
+            return
+        if not args.training:
+            raise ValueError("missing switch training JSONL")
         result = fit(args.training, args.window)
-        if args.evaluate:
+        if args.evaluate or args.sessions:
             if args.trials < MIN_TRIALS or args.hits is None or args.retain is None:
                 raise ValueError("evaluation requires >=5 trials, --hits and --retain")
             natural(args.hits, args.retain)
-            args.trace, args.results = args.evaluate
             result = evaluate(args, result)
         elif args.run or args.hits is not None or args.retain is not None:
-            raise ValueError("use --evaluate for replay options")
+            raise ValueError("use --evaluate or --sessions for replay options")
     except (ValueError, OSError, KeyError, TypeError, AttributeError, IndexError,
             StopIteration, subprocess.SubprocessError) as e:
         cli.error(f"invalid run: {e}")
