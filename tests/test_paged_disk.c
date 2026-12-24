@@ -185,11 +185,55 @@ static void check_batch(int dir) {
     assert(!unlinkat(dir, "ctx.index", 0) && !unlinkat(dir, "ctx.pages", 0));
 }
 
+static void check_reopen(int dir) {
+    cc_options room = opt;
+    room.ram_bytes = 4 * P;
+    uint8_t source[2 * P + 17] = {1}, out[sizeof source];
+    source[P] = 2;
+    source[2 * P] = 3;
+    cc_cache *c = cc_create_paged(&room, domain);
+    assert(c && cc_bind(c, dir, room.slots));
+    assert(cc_put(c, a, 2, source, sizeof source) && !cc_status(c));
+    assert(cc_put(c, b, 2, "kept", 4) && !cc_status(c));
+    assert(!cc_destroy(c));
+
+    int fd = openat(dir, "ctx.pages", O_RDWR);
+    uint8_t last;
+    assert(fd >= 0 && pread(fd, &last, 1, 2 * P) == 1 && last == 3);
+    assert(pwrite(fd, "X", 1, 2 * P) == 1);
+    c = cc_create_paged(&room, domain);
+    assert(c && cc_bind(c, dir, room.slots));
+    assert(cc_match(c, b, 2, out, 4).bytes == 4 && !memcmp(out, "kept", 4));
+    memset(out, 0xa5, sizeof out);
+    cc_result hit = cc_match(c, a, 3, out, sizeof out);
+    assert(!hit.tokens && !hit.bytes && cc_tier(c) == CC_MISS);
+    for (size_t i = 0; i < sizeof out; ++i) assert(out[i] == 0xa5);
+    cc_metrics m = stats(c);
+    assert(m.rejected == 1 && m.ram_bytes == P && m.read_bytes == sizeof source + 4);
+    assert(cc_match(c, b, 2, out, 4).bytes == 4 && cc_tier(c) == CC_RAM);
+    assert(!memcmp(out, "kept", 4));
+
+    assert(pwrite(fd, &last, 1, 2 * P) == 1 && !close(fd));
+    const void *view = NULL;
+    hit = cc_borrow_exact(c, a, 2, &view);
+    assert(hit.tokens == 2 && hit.bytes == sizeof source && cc_tier(c) == CC_FILE);
+    assert(!memcmp(view, source, sizeof source));
+    hit = cc_match(c, a, 3, out, sizeof out);
+    assert(hit.tokens == 2 && hit.bytes == sizeof source && cc_tier(c) == CC_RAM);
+    assert(!memcmp(out, source, sizeof source));
+    m = stats(c);
+    assert(m.ram_bytes == room.ram_bytes && m.read_bytes == 2 * sizeof source + 4);
+    assert(m.file_hits == 2 && m.ram_hits == 2);
+    assert(!cc_destroy(c));
+    assert(!unlinkat(dir, "ctx.index", 0) && !unlinkat(dir, "ctx.pages", 0));
+}
+
 int main(void) {
     char folder[] = "/tmp/paged-XXXXXX";
     assert(mkdtemp(folder));
     int dir = open(folder, O_RDONLY | O_DIRECTORY);
     assert(dir >= 0);
+    check_reopen(dir);
     check_full_groups(dir);
     check_batch(dir);
     check_batch_reuse(dir);

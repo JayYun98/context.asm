@@ -723,14 +723,19 @@ static void retain(Store *s, Entry *e, const uint8_t *state) {
     }
 }
 
-static int contiguous(Store *s, Entry *e) {
-    if (s->device || e->distinct != e->pages) return 0;
-    uint64_t start = e->part[0] - s->pages;
+/* Use a direct view only for a single run in one tier. A cold run needs
+   enough free RAM to keep every page without evicting existing entries. */
+static int contiguous_tier(Store *s, Entry *e) {
+    if (s->device || e->distinct != e->pages) return CC_MISS;
+    Page *first = e->part[0];
+    if (!first->resident && (s->stats.ram_bytes > s->stats.ram_limit ||
+        e->pages > (s->stats.ram_limit - s->stats.ram_bytes) / s->options.page_bytes))
+        return CC_MISS;
     for (uint64_t i = 0; i < e->pages; ++i) {
         Page *p = e->part[i];
-        if (!p->resident || (uint64_t)(p - s->pages) != start + i) return 0;
+        if (p->resident != first->resident || p - first != (ptrdiff_t)i) return CC_MISS;
     }
-    return 1;
+    return first->resident ? CC_RAM : CC_FILE;
 }
 
 static Record *lookup(Store *s, const uint32_t *ids, uint64_t count, unsigned mode,
@@ -754,11 +759,29 @@ static Record *lookup(Store *s, const uint32_t *ids, uint64_t count, unsigned mo
     Record *r = s->scratch;
     r->count = e->count;
     r->bytes = e->bytes;
-    if (mode >= 2 && contiguous(s, e)) {
+    int direct = mode >= 2 ? contiguous_tier(s, e) : CC_MISS;
+    if (direct) {
+        uint8_t *base = body(s, e->part[0]);
+        if (direct == CC_FILE) {
+            /* These frames are all nonresident. Publish only after the
+               last page passes, so a partial read cannot seed RAM hits. */
+            for (uint64_t i = 0; i < e->pages; ++i) {
+                Page *p = e->part[i];
+                if (pc_read_page(s, p, body(s, p))) {
+                    os(__NR_madvise, (long)base, (i + 1) * s->options.page_bytes,
+                       MADV_DONTNEED, 0, 0, 0);
+                    ++s->stats.rejected;
+                    ++s->stats.misses;
+                    return NULL;
+                }
+            }
+            ++s->stats.file_hits;
+        } else {
+            ++s->stats.ram_hits;
+        }
         for (uint64_t i = 0; i < e->pages; ++i) pc_touch(s, e->part[i]);
-        *borrowed = body(s, e->part[0]);
-        *s->tier = CC_RAM;
-        ++s->stats.ram_hits;
+        *borrowed = base;
+        *s->tier = direct;
         s->stats.reused_tokens += e->count;
         e->last = ++s->clock;
         return r;
