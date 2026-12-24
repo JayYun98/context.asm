@@ -98,6 +98,13 @@ static uint64_t save_indexed(uint64_t tokens, uint64_t n, uint64_t profile) {
 }
 
 int main(void) {
+    uint8_t left[139] = {0}, right[141] = {0};
+    for (size_t i = 0; i < 138; ++i) {
+        right[i + 3] = 1;
+        assert(same_history(left + 1, right + 3, i));
+        assert(!same_history(left + 1, right + 3, 138));
+        right[i + 3] = 0;
+    }
     assert(save(plan, 0) && forks_seen == 1 && !puts_seen);
     assert(!save(plan, 1) && !puts_seen);
     child[32] ^= 1;
