@@ -35,23 +35,42 @@ fn payload(n: usize, tag: u32) -> Vec<u8> {
     data
 }
 
-fn io() -> [u64; 2] {
-    let text = fs::read_to_string("/proc/self/io").unwrap();
+fn io() -> [Option<u64>; 2] {
+    let text = fs::read_to_string("/proc/self/io").ok();
     ["read_bytes:", "write_bytes:"].map(|k| {
-        text.lines()
-            .find_map(|line| line.strip_prefix(k))
-            .unwrap()
+        text.as_ref()?
+            .lines()
+            .find_map(|line| line.strip_prefix(k))?
             .trim()
             .parse()
-            .unwrap()
+            .ok()
     })
 }
 
-fn cpu() -> u64 {
+fn usage() -> libc::rusage {
     let mut r: libc::rusage = unsafe { std::mem::zeroed() };
     assert_eq!(unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut r) }, 0);
+    r
+}
+
+fn cpu() -> u64 {
+    let r = usage();
     ((r.ru_utime.tv_sec + r.ru_stime.tv_sec) * 1_000_000 + r.ru_utime.tv_usec + r.ru_stime.tv_usec)
         as u64
+}
+
+fn peak_kib() -> u64 {
+    fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|text| {
+            text.lines()
+                .find_map(|line| line.strip_prefix("VmHWM:"))?
+                .split_whitespace()
+                .next()?
+                .parse()
+                .ok()
+        })
+        .unwrap_or_else(|| usage().ru_maxrss as u64) // Linux KiB if procfs is unavailable.
 }
 
 fn measure<T>(phase: &str, op: impl FnOnce() -> T) -> T {
@@ -62,10 +81,12 @@ fn measure<T>(phase: &str, op: impl FnOnce() -> T) -> T {
     let ns = clock.elapsed().as_nanos();
     let cpu_us = cpu() - cpu0;
     let io1 = io();
+    // Missing or regressing counters are unknown (JSON null), never a cache hit.
+    let delta = |i: usize| io1[i]?.checked_sub(io0[i]?);
     println!(
         "{}",
         serde_json::json!({"phase":phase, "ns":ns, "cpu_us":cpu_us,
-        "read_bytes":io1[0]-io0[0], "write_bytes":io1[1]-io0[1]})
+        "read_bytes":delta(0), "write_bytes":delta(1)})
     );
     result
 }
@@ -304,7 +325,10 @@ impl Kv {
             ids.len()
         );
         let final_id = published.exact_final.manifest_id;
-        let includes_final = published.checkpoints.iter().any(|c| c.manifest_id == final_id);
+        let includes_final = published
+            .checkpoints
+            .iter()
+            .any(|c| c.manifest_id == final_id);
         published.checkpoints.len() + usize::from(!includes_final)
     }
     fn restore(&self, ids: &[u32], out: &mut [u8]) {
@@ -454,8 +478,6 @@ fn main() {
         assert_eq!(op, "read");
         db.check(&ids, &src, 2, "reopen");
     }
-    let status = fs::read_to_string("/proc/self/status").unwrap();
-    let peak = status.lines().find(|s| s.starts_with("VmHWM:")).unwrap();
-    let kib: usize = peak.split_whitespace().nth(1).unwrap().parse().unwrap();
+    let kib = peak_kib();
     println!("{}", serde_json::json!({"verified":true,"peak_kib":kib}));
 }
