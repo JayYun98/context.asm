@@ -45,6 +45,43 @@ context.asm builds. Each run alternates the order of the two sides by
 case and trial. An incomplete or duplicate matrix, a bad phase, or a
 different number of published cuts fails validation.
 
+## Verify reopen read volume
+
+To check each worker instead of relying on median MiB, add
+`--verify-reads` to the **report** command. For example:
+
+```sh
+python3 -B "$bench/run.py" "$bin" "$tree/reads.jsonl" --root "$SCRATCH" \
+  --sizes 4 --percent 0 --catalog --trials 1
+python3 -B "$bench/report.py" "$tree/reads.jsonl" --verify-reads \
+  --sizes 4 --percent 0 --catalog --trials 1
+```
+
+The check uses the Linux worker's `/proc/self/io` **read_bytes** delta
+around `reopen` alone. It excludes store open, other workers and catalog
+queries. Every warm worker must report zero and every advised worker
+must report at least the **final** payload size, including for appends.
+One failed or unavailable observation gives exit status 1. Per-trial
+results go to stderr; stdout keeps the usual table. Older JSONL works:
+the report recomputes evidence from the raw counters.
+
+| JSONL `read_evidence` | Observed worker read volume |
+|---|---|
+| `zero` | No reads charged; consistent with a page cache hit |
+| `partial` | Positive but less than the logical payload |
+| `at_least_payload` | At least as many bytes as the logical payload |
+| `unavailable` | Missing, unreadable or decreasing counter; JSON `null` |
+
+The advised row records `advice` separately: `requested`, `unsupported`
+or `no_files` (older runs: `unknown` in the report). Even a successful
+request does not establish eviction. Worker counters can include metadata
+and readahead. They cannot identify which pages were read or whether a
+host cache served a guest request. **No outcome proves physical NVMe I/O.**
+
+Run `python3 -B benchmarks/ordinary-kv/test_reads.py -v` for a small
+file round trip with separate Python workers and report boundary tests.
+It needs neither linked store and makes no assumption about eviction.
+
 ## What the numbers mean
 
 - Default: 8 KiB per token. kvpack production v1 publishes every 256
@@ -68,14 +105,14 @@ different number of published cuts fails validation.
   protection, retention policies or crash guarantees.
 - Live restore follows the write. For context.asm the driver requires RAM;
   kvpack builds and runs a restore plan. Warm and advised reopen each use
-  a new process. Only the latter calls fsync and POSIX_FADV_DONTNEED on
-  this case's files. Inspect process read bytes. A hint does not establish
-  physical media access. Store open is timed separately. All checks use
+  a new process. Only the latter attempts fsync and POSIX_FADV_DONTNEED
+  on this case's files. Store open is timed separately. All checks use
   a prefilled output buffer and compare every byte after the timed call.
 - Each operation records elapsed time, process CPU and changes in
-  `/proc/self/io`. Peak RSS is the **whole worker's** VmHWM including
-  input and output, not library memory. The report gives time median
-  and range, CPU and I/O medians, and the largest peak.
+  `/proc/self/io`. Peak RSS is the **whole worker's** VmHWM (Linux
+  ru_maxrss fallback) including input and output, not library memory.
+  The report gives time median and range, CPU and I/O medians, and the
+  largest peak. An I/O median is `NA` if any contributing value is null.
 - The catalog case holds 1, 16, 256 or 1,024 one-token records. After
   reopening and verifying the last payload, it times 128 exact metadata
   queries. A size check and authenticated candidate resolution have
