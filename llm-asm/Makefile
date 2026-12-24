@@ -18,19 +18,27 @@ MODE := $(subst disk,paged,$(MODE))
 FLAGS += -DQ4_PAGED
 endif
 ifeq ($(Q4_PROFILE),prefix)
+Q4_SLOTS ?= 2
 ifeq ($(Q4_PAGED),1)
-$(error Q4_PROFILE=prefix supports RAM and v1 disk only)
+ifneq ($(Q4_SLOTS),2)
+$(error The paged prefix build requires Q4_SLOTS=2)
+endif
+ifneq ($(Q4_QSA),1)
+$(error The paged prefix build requires Q4_QSA=1)
+endif
+ifneq ($(filter 1,$(Q4_AUDIT) $(ABI_PREFETCH)),)
+$(error The paged prefix build does not support audit or async prefetch)
+endif
 endif
 ifneq ($(strip $(SASS_DEFINES) $(GGML_COMMON)),)
 $(error Q4_PROFILE=prefix requires the default SM86 engine)
 endif
-Q4_SLOTS ?= 2
 TEST_ARG := $(Q4_SLOTS)
 UPSTREAM := build/upstream-prefix
 OUT := build/prefix-$(MODE)-$(Q4_SLOTS)$(STATUS_SUFFIX)$(if $(filter 1,$(Q4_QSA)),-qsa)$(if $(filter 1,$(Q4_AUDIT)),-audit)
 FLAGS += -DSERVE_PREFIX -DQ4_SLOTS=$(Q4_SLOTS) -I$(CURDIR)/ -I$(abspath $(OUT))/
 TEST := test_prefix.py
-ifeq ($(MODE),disk)
+ifneq ($(filter disk paged,$(MODE)),)
 DOMAIN := $(OUT)/prefix.domain
 endif
 else ifeq ($(Q4_PROFILE),legacy)

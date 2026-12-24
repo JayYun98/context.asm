@@ -7,11 +7,33 @@ extern cc_create, cc_match, cc_put
 %error Q4_RECORD outside core bounds
 %endif
 %define Q4_HEADER 24                ; position, ple_prev[2], runtime profile
+%define Q4_DESC_BYTES 24            ; device, fixed bytes, stride
 %ifndef Q4_SLOTS
 %define Q4_SLOTS 2
 %endif
 %if Q4_SLOTS < 1 || Q4_SLOTS > 1024
 %error Q4_SLOTS outside core bounds
+%endif
+%ifdef Q4_REGIONS
+%ifndef Q4_PAGED
+%error Q4_REGIONS requires Q4_PAGED
+%endif
+%endif
+%ifdef Q4_PAGED
+%ifndef Q4_DISK
+%error Q4_PAGED requires Q4_DISK
+%endif
+%ifdef SERVE_PREFIX
+%if Q4_SLOTS != 2
+%error The paged prefix controller reserves two RAM states
+%endif
+%ifdef Q4_AUDIT
+%error The paged prefix controller cannot borrow again during restore
+%endif
+%ifdef ABI_PREFETCH
+%error The paged prefix controller requires synchronous ABI requests
+%endif
+%endif
 %endif
 
 section .rodata
@@ -139,7 +161,7 @@ section .text
     mov [rdi+16],rax
     add [q4_stride],rax
     jc .off
-    add rdi,24
+    add rdi,Q4_DESC_BYTES
 %endmacro
 q4_init:
     cmp byte [q4_enabled],0
@@ -519,7 +541,7 @@ q4_transfer:
     mov rdx,r15
     call gpu_dma_copy
     add r14,r15
-    add r13,24
+    add r13,Q4_DESC_BYTES
     cmp r13,[q4_end]
     jb .next
     mfence
@@ -640,12 +662,6 @@ q4_prefill:
     mov rcx,[q4_host]
     mov r8,[q4_payload]
 %ifdef Q4_REGIONS
-%ifndef Q4_PAGED
-%error Q4_REGIONS requires Q4_PAGED
-%endif
-%ifdef SERVE_PREFIX
-%error Q4_REGIONS requires the legacy controller
-%endif
     extern q4_region_match
     call q4_region_match
 %else
@@ -714,6 +730,13 @@ q4_prefill:
     call q4_transfer
     Q4_STAMP 3
     mov r8,rax
+%ifdef Q4_REGIONS
+    mov rax,[q4_end]
+    sub rax,q4_regions
+    xor edx,edx
+    mov ecx,Q4_DESC_BYTES
+    div rcx
+%endif
     mov rcx,[q4_host]
     mov rdx,[position]
     mov esi,text_ids
@@ -721,7 +744,7 @@ q4_prefill:
 %ifdef Q4_REGIONS
     extern q4_region_put
     mov r9,[q4_cached]
-    push qword [nlayer]
+    push rax
     push q4_regions
     call q4_region_put
     add rsp,16

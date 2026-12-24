@@ -63,7 +63,7 @@ for flag in ("mtp", "no-mtp-omitted", "other", "alloc-failure", "size-overflow")
 check([(a, 0), (a, 8)], "vram-failure")
 check([(a, 0), (a, 8), (b, 0), (a, aba_hit)], "Host")
 check([(a, 0), (a, 9), (b, 0), (a, 0)], "VRAM")
-if mode.startswith("disk"):
+if mode.startswith(("disk", "paged")):
     with tempfile.TemporaryDirectory(dir="build") as folder:
         check([(a, 0), (a, 9)], "VRAM", folder)
         if list(Path(folder).iterdir()):
@@ -81,7 +81,7 @@ if "-qsa" in Path(exe).parent.name:
         prompt = b"x" * n
         cut = (n - 1) // 4 * 4
         check([(prompt, 0), (b, 0), (prompt, cut if aba_hit else 0), (prompt, n)], "Indexed")
-        if mode.startswith("disk"):
+        if mode.startswith(("disk", "paged")):
             with tempfile.TemporaryDirectory(dir="build") as folder:
                 check([(prompt, 0)], "Indexed", folder)
                 saved = snapshots(folder)
