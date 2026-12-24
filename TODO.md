@@ -22,10 +22,13 @@ A checked item has evidence at the stated boundary. A device fixture does not es
 ## Evidence from the next round
 
 - [x] **GPU switch:** [six modes on one RTX 4090](benchmarks/qwen4/SWITCH.md), with separate timing and audit runs. Compare READY, TOKEN pieces, numeric IDs, restored device bytes and sampled memory. Indexed Qwen4, FP16 KV, greedy, no MTP. A repeat favors VRAM; returning to A after B benefits from two additional RAM slots.
-- [x] **Hybrid state:** exercise incremental KV plus replacement PLE, convolution and SSM on the [legacy paged fixture](llm-asm/regions.md). Separately audit raw and pooled QSA state across the sparse boundary on the pinned prefix build. The hardware result does not cover incremental capture.
+- [x] **Hybrid state:** exercise incremental KV plus replacement PLE, convolution and SSM on the [legacy paged fixture](llm-asm/regions.md). Separately audit raw and pooled QSA state across the sparse boundary on the pinned prefix build. See the indexed device check below for incremental capture.
 - [x] **Cancellation:** [interrupt live ABI requests](llm-asm/README.md#cancellation-recovery) before a repeat, a switch and a worker restart. Check the six modes against an uninterrupted control with simulated GPU state. Confirm indexed MTP and sampling requests bypass checkpoints.
 - [x] **Placement:** [fit and replay costs offline](benchmarks/calibration/README.md) on Stories15M. Compare against simpler choices on a separate, hand-written coding trace. Charge discarded work and process reload separately. Keep pricing opt-in.
 - [x] **Ordinary KV:** [compare with pinned kvpack](benchmarks/ordinary-kv/README.md) on identical synthetic KV inputs, varying size, append fraction and catalog size. Measure the effect of skipping full staging on [writes and live hits](benchmarks/ordinary-kv/COPY.md) and [restart](benchmarks/ordinary-kv/REOPEN.md) in a local Linux guest.
+
+- [x] **Indexed device capture:** [two RTX 4090 spot runs](benchmarks/qwen4/QSA.md) compared whole, incremental and priced saves with restart and cancellation. Both hosts restored indexed states across the sparse boundary. Check saved payloads, readbacks and cold IDs. The host copy fix reduced summed TTFT in one paired trial. Keep admission opt-in.
+- [x] **Evidence tools:** compare [disjoint session splits](benchmarks/calibration/README.md) and [read counters on reopen](benchmarks/ordinary-kv/README.md). Synthetic sessions and advisory eviction do not settle the field or NVMe questions.
 
 ## Available for integration
 
@@ -36,7 +39,7 @@ A checked item has evidence at the stated boundary. A device fixture does not es
 ## Next decisions, in order
 
 - [ ] **Admission and placement:** test on independently recorded coding sessions with session-level splits. Include edits, displacement, cancellations and reload. Require lower total time without a p95 regression before changing defaults.
-- [ ] **GPU:** validate interrupted generation and longer inputs on hardware. Measure kernel time and peak allocation separately from sampled device utilization. Compare lazy or selective saves against always saving on misses.
-- [ ] **Hybrid scope:** verify indexed incremental capture on device against full checkpoints. Keep sampled and MTP requests cold until separate state and continuation checks pass.
+- [ ] **GPU:** extend beyond 4K and repeat the paired timings. Measure kernel time and peak allocation separately from sampled device utilization. Compare deferred and selective saves on longer sessions.
+- [ ] **Hybrid scope:** measure partial device readback versus the current full GPU capture. Keep sampled and MTP requests cold until separate state and continuation checks pass.
 - [ ] **Storage:** compare matched durability and integrity settings on native x86-64 with a common NVMe. Separate OS cache hits from verified physical reads. Revisit peak RSS and multi-cut work on long appends.
 - [ ] **Distribution:** decide project licensing with the maintainer. Keep upstream notices and optional build requirements visible.

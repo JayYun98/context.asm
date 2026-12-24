@@ -107,5 +107,7 @@ The [prefix fixture](../tests/test_q4_region_prefix.py) extends 2,048 tokens
 to 2,052 and checks four appends, the complete payload, restart and a rejected
 save. The [legacy fixture](../tests/test_q4_regions.py) covers FP16 and FP32.
 Both use simulated DMA. Each admitted save still transfers the entire GPU snapshot.
-These checks do not establish GPU parity or a speedup. MTP and sampled
-requests bypass the cache.
+The [4090 results](../benchmarks/qwen4/QSA.md) separately check saved
+bytes, device state and greedy IDs for the indexed prefix profile. They
+include both the host staging comparison and the cost of skipping saves.
+MTP and sampled requests bypass the cache.
