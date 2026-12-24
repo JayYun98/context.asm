@@ -55,6 +55,8 @@ struc Methods
     .submit:    resq 1
     .complete:  resq 1
     .prefetch:  resq 1
+    .put:       resq 1
+    .match:     resq 1
 endstruc
 
 %macro paged_dispatch 1
@@ -278,12 +280,19 @@ save_record:
     mov r12,rdi
     mov r13,[r12+Cache.scratch]
     mov r14,r9
-    ; Direct put has no fallible callback after validation. Keep scratch for
-    ; paged/callback writes and when an input points into the cache arena.
+    ; Only callbacks need a full staging record on the page path. For a
+    ; plain put all input sizes have now been checked; pass the slices on.
     test r14,r14
     jnz .prepare
-    cmp qword [r12+Cache.pager],0
-    jne .prepare
+    mov r10,[r12+Cache.pager]
+    test r10,r10
+    jz .ordinary_put
+    mov rdi,r10
+    mov rax,[rdi+Backend.ops]
+    call [rax+Methods.put]
+    leave_fn
+.ordinary_put:
+    ; Stage when the payload or IDs alias the arena we are about to edit.
     mov r10,rsi
     sub r10,r12
     cmp r10,[r12+Cache.size]
@@ -396,6 +405,7 @@ cc_borrow:
     mov r9d,2
     jmp lookup
 cc_match:
+    paged_dispatch match
     xor r9d,r9d
     jmp lookup
 cc_export:

@@ -25,6 +25,25 @@ static void verify(cc_cache *cache, const uint32_t *ids, int n, int match,
     else assert(!ptr);
 }
 
+static void direct_match(void) {
+    uint8_t data[2 * PAGE + 17], want[sizeof data], dst[sizeof data + 1];
+    cc_cache *c = cc_create_paged(&options, domain);
+    assert(c);
+    for (size_t i = 0; i < sizeof data; ++i) data[i] = i % 251;
+    memcpy(want, data, sizeof data);
+    assert(cc_put(c, key, 2, data, sizeof data));
+    memset(data, 0, sizeof data); /* put must have consumed the caller buffer */
+    memset(dst, 0xa5, sizeof dst);
+    cc_result r = cc_match(c, key, 4, dst, sizeof data - 1);
+    assert(!r.tokens && !r.bytes && cc_tier(c) == CC_MISS);
+    for (size_t i = 0; i < sizeof dst; ++i) assert(dst[i] == 0xa5);
+    r = cc_match(c, key, 4, dst, sizeof data);
+    assert(r.tokens == 2 && r.bytes == sizeof data && cc_tier(c) == CC_RAM);
+    assert(!memcmp(dst, want, sizeof data) && dst[sizeof data] == 0xa5);
+    assert(!cc_match(c, other, 2, dst, sizeof dst).tokens && cc_tier(c) == CC_MISS);
+    assert(!cc_destroy(c));
+}
+
 static void sharing(void) {
     uint8_t payload[3 * PAGE + 17], copy[sizeof payload + 200];
     memset(payload, 12, sizeof payload);
@@ -110,6 +129,7 @@ static void branching(void) {
 }
 
 int main(void) {
+    direct_match();
     sharing();
     pressure();
     branching();

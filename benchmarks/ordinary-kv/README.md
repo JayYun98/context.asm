@@ -86,7 +86,7 @@ configurations only. Some other tests ran during the last large trial.
 The first cohort used context.asm `98e4e7f` and the pin above.
 All 216 single-cut worker records passed (3 trials per side, size,
 append percentage and phase). Below: median [min, max] ms for a full
-state, excluding open. These measurements precede the paged copy optimizations.
+state, excluding open. These measurements precede the [paged copy optimizations](COPY.md).
 
 | MiB | Store | Full write | Live restore | Warm reopen | Advised reopen |
 |---:|---|---:|---:|---:|---:|

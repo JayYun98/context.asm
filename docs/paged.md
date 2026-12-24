@@ -64,9 +64,10 @@ Call `cc_create_paged` with `cc_options` and a domain. The cache copies both. Th
 | Call | Contract |
 |---|---|
 | `cc_bind(c, dirfd, slots)` | Bind an empty handle before the first write. The store opens its own directory descriptor and holds an exclusive, nonblocking lock. `slots` must match the configuration. Check the return and `cc_status`. Passing zero slots drains pending I/O and clears the cache. |
-| `cc_capture`, `cc_put` | Publish a complete key. An attached store writes through to a new catalog generation. Read `cc_status` after admission. Zero RAM is valid with a file store. |
+| `cc_capture`, `cc_put` | Publish a complete key. A put consumes the input one page at a time; a capture stages the writer result until the returned length matches. An attached store writes through to a new catalog generation. Read `cc_status` after admission. Zero RAM is valid with a file store. |
 | `cc_put_many` | Publish 1–128 distinct complete keys in one generation on a writable, bound handle. Keep every key and payload immutable until return. See [group writes](#group-writes). |
 | `cc_key_size` | Find an exact committed key without loading its payload or changing its recency. Returns the byte count, zero for absent or a negative errno. Does not include a staged import or check the page data. |
+| `cc_match` | Copy the longest complete prefix to the caller. A contiguous RAM hit without a device needs one copy. A miss, rejected page or short output leaves the destination untouched. |
 | `cc_borrow`, `cc_borrow_exact` | Return one read-only view. A contiguous run already in RAM can be borrowed directly. Other layouts use the assembly buffer. The first call finds the longest saved token prefix. The second requires the full key. Consume the view before another operation. `cc_tier`, `cc_status` and `cc_metrics_read` preserve it. |
 | `cc_fork` | Branch from an exact saved key. Changes must be ordered, disjoint and inside the new length. Growth fills with zeros. The target may equal the source. Branches own their references, so eviction of the parent cannot remove the child. |
 | `cc_capture_regions` | Extend an exact parent key. Supply only the new bytes for append-only regions and the complete replacement for mutable regions. See [incremental capture](#incremental-capture). |

@@ -383,6 +383,29 @@ static int fill_entry(Store *s, Entry *e, const uint8_t *ptr, int staging) {
     return 0;
 }
 
+/* NASM has validated count and record size. Copy IDs, then intern each
+   page before publishing. No reference to the caller's bytes escapes. */
+static uint64_t put(Store *s, const void *ids, uint64_t count,
+                    const void *ptr, uint64_t bytes) {
+    if (s->readonly) {
+        *s->status = -EROFS;
+        return 0;
+    }
+    Entry *e = pc_entry(s, ids, count, bytes);
+    if (!e) {
+        *s->status = -ENOMEM;
+        return 0;
+    }
+    int rc = fill_entry(s, e, ptr, 0);
+    if (rc) {
+        pc_drop(s, e);
+        pc_trim(s);
+        *s->status = rc;
+        return 0;
+    }
+    return !publish_one(s, e);
+}
+
 static uint64_t save(Store *s, const Record *record, int persist) {
     if (s->readonly) {
         *s->status = -EROFS;
@@ -411,21 +434,8 @@ static uint64_t save(Store *s, const Record *record, int persist) {
         *s->status = s->fault;
         return 1;
     }
-    const uint8_t *ids = (const uint8_t *)record + sizeof(*record);
-    const uint8_t *ptr = ids + 4 * record->count;
-    Entry *e = pc_entry(s, ids, record->count, record->bytes);
-    if (!e) {
-        *s->status = -ENOMEM;
-        return 0;
-    }
-    int rc = fill_entry(s, e, ptr, 0);
-    if (rc) {
-        pc_drop(s, e);
-        pc_trim(s);
-        *s->status = rc;
-        return 0;
-    }
-    return !publish_one(s, e);
+    const uint8_t *src = (const uint8_t *)record + sizeof(*record);
+    return put(s, src, record->count, src + 4 * record->count, record->bytes);
 }
 
 static int validate_batch(Store *s, const cc_put_item *items, uint64_t count) {
@@ -808,6 +818,23 @@ static Record *lookup(Store *s, const uint32_t *ids, uint64_t count, unsigned mo
     return r;
 }
 
+/* Resolve like a borrow. A contiguous RAM span is already complete.
+   For a file/device hit lookup must still verify every page before any
+   caller bytes change, including on a short destination. */
+static cc_result match(Store *s, const uint32_t *ids, uint64_t count,
+                       void *out, uint64_t capacity) {
+    const void *view = NULL;
+    *s->tier = CC_MISS;
+    Record *r = lookup(s, ids, count, 2, &view);
+    if (!r || r->bytes > capacity) {
+        *s->tier = CC_MISS;
+        return (cc_result){0, 0};
+    }
+    if (!view) view = (const uint8_t *)r + sizeof(*r) + 4 * r->count;
+    copy(out, view, r->bytes);
+    return (cc_result){r->count, r->bytes};
+}
+
 static uint64_t arena_pages(Store *s) {
     return s->capacity > s->file_extents ? s->capacity : s->file_extents;
 }
@@ -825,6 +852,7 @@ static void close_store(Store *s) {
 static const Methods methods = {
     .close = close_store, .save = save, .lookup = lookup, .bind = pc_bind,
     .flush = flush_store, .submit = pc_submit, .complete = pc_complete, .prefetch = pc_hint,
+    .put = put, .match = match,
 };
 
 PUBLIC cc_cache *cc_create_paged(const cc_options *opts, const uint8_t domain[32]) {

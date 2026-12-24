@@ -30,6 +30,8 @@ typedef struct {
     uint64_t (*submit)(Store *, const uint32_t *, uint64_t);
     int64_t (*complete)(Store *, uint64_t);
     uint64_t (*prefetch)(Store *, const uint32_t *, uint64_t);
+    uint64_t (*put)(Store *, const void *, uint64_t, const void *, uint64_t);
+    cc_result (*match)(Store *, const uint32_t *, uint64_t, void *, uint64_t);
 } Methods;
 
 void cc_backend_attach(cc_cache *, Store *);
@@ -84,7 +86,7 @@ struct Store {
 };
 
 _Static_assert(offsetof(Store, options) == 32, "NASM backend header");
-_Static_assert(sizeof(Methods) == 64, "NASM backend methods");
+_Static_assert(sizeof(Methods) == 80, "NASM backend methods");
 _Static_assert(sizeof(Record) == CC_HEADER_BYTES, "v1 record header");
 
 static inline uint32_t *tokens(Entry *e) {
