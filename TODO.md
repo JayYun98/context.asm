@@ -27,6 +27,12 @@ A checked item has evidence at the stated boundary. A device fixture does not es
 - [x] **Placement:** [fit and replay costs offline](benchmarks/calibration/README.md) on Stories15M. Compare against simpler choices on a separate, hand-written coding trace. Charge discarded work and process reload separately. Keep pricing opt-in.
 - [x] **Ordinary KV:** [compare with pinned kvpack](benchmarks/ordinary-kv/README.md) on identical synthetic KV inputs, varying size, append fraction and catalog size. Measure the effect of skipping full staging on [writes and live hits](benchmarks/ordinary-kv/COPY.md) and [restart](benchmarks/ordinary-kv/REOPEN.md) in a local Linux guest.
 
+## Available for integration
+
+- [x] [Rust](bindings/rust/README.md): batch writes, typed region updates, prefix planning and admission. Verify rollback, reopen and borrow lifetimes.
+- [x] [Indexed prefix capture](llm-asm/regions.md#indexed-prefix-controller): append K/V, raw QSA and pooled QSA across 2,048 → 2,052 tokens. Compare full bytes with whole saves after reopening on simulated DMA.
+- [x] [Optional host pricing](llm-asm/regions.md#price-host-restore-and-admission): select a cheaper saved cut or recompute, skip unprofitable readback and repair rejected targets. Test switches, cancellation and restart on the simulated ABI.
+
 ## Next decisions, in order
 
 - [ ] **Admission and placement:** test on independently recorded coding sessions with session-level splits. Include edits, displacement, cancellations and reload. Require lower total time without a p95 regression before changing defaults.

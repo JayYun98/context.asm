@@ -36,6 +36,12 @@ cc_result cc_borrow(cc_cache *cache, const uint32_t *key, uint64_t count, const 
     return (cc_result){2, sizeof(base)};
 }
 
+cc_result cc_borrow_exact(cc_cache *cache, const uint32_t *key, uint64_t count,
+                          const void **out) {
+    cc_result hit = cc_borrow(cache, key, count, out);
+    return hit.tokens == count ? hit : (cc_result){0, 0};
+}
+
 uint64_t cc_put(cc_cache *cache, const uint32_t *key, uint64_t count,
                 const void *payload, uint64_t bytes) {
     assert(!cache && key == ids);
@@ -74,7 +80,7 @@ int64_t cc_capture_regions(cc_cache *cache, cc_span from, cc_span to,
 
 static uint64_t save(const Q4Region *layout, int changed_id) {
     uint8_t host[sizeof(base)];
-    cc_result hit = q4_region_match(NULL, ids, 3, host, sizeof(host));
+    cc_result hit = q4_region_match(NULL, ids, 3, host, sizeof(host), 0);
     assert(hit.tokens == 2 && !memcmp(host, base, sizeof(base)));
     ids[1] += changed_id;
     uint64_t rc = q4_region_put(NULL, ids, 3, child, sizeof(child), hit.tokens, layout, 5);
@@ -86,7 +92,7 @@ static uint64_t save_indexed(uint64_t tokens, uint64_t n, uint64_t profile) {
     uint8_t host[sizeof(prefix)];
     *(Q4Header *)prefix = (Q4Header){4, {3, 4}, profile};
     *(Q4Header *)extended = (Q4Header){tokens, {7, 8}, profile};
-    cc_result hit = q4_region_match(NULL, ids, 8, host, sizeof(host));
+    cc_result hit = q4_region_match(NULL, ids, 8, host, sizeof(host), 0);
     assert(hit.tokens == 4 && !memcmp(host, prefix, sizeof(prefix)));
     return q4_region_put(NULL, ids, tokens, extended, FIXED + tokens * STRIDE, hit.tokens, indexed, n);
 }

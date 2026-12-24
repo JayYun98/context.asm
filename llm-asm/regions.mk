@@ -2,7 +2,7 @@
 override Q4_PAGED := 1
 REGION_MODE := $(if $(filter prefix,$(Q4_PROFILE)),-prefix)$(if $(filter 1,$(FIXTURE)),-fixture)
 override OUT := build/regions$(REGION_MODE)$(if $(filter 1,$(Q4_SAVE_STATUS)),-status)$(if $(filter 1,$(Q4_QSA)),-qsa)
-override CORE := $(abspath build/q4-regions.o)
+override CORE := $(abspath build/q4-regions$(if $(filter prefix,$(Q4_PROFILE)),-prefix).o)
 include Makefile
 FLAGS += -DQ4_REGIONS
 
@@ -12,12 +12,21 @@ PAGED := ../build/libcontext-paged.a
 build/q4-adapter.o: q4_regions.c ../paged.h ../context.h | $(OUT)
 	$(CC) $(REGION_FLAGS) -c $< -o $@
 
-$(CORE): build/q4-adapter.o $(PAGED)
-	$(LD) -r -o $@ $< --whole-archive $(PAGED) --no-whole-archive
+build/q4-policy.o: q4_policy.c ../paged.h ../context.h | $(OUT)
+	$(CC) $(REGION_FLAGS) -c $< -o $@
+
+ADAPTER := build/q4-adapter.o
+ifeq ($(Q4_PROFILE),prefix)
+ADAPTER += build/q4-policy.o
+endif
+
+$(CORE): $(ADAPTER) $(PAGED)
+	$(LD) -r -o $@ $(ADAPTER) --whole-archive $(PAGED) --no-whole-archive
 
 .PHONY: test-plan test-prefix-regions
 test-prefix-regions:
-	$(MAKE) -f regions.mk Q4_PROFILE=prefix Q4_QSA=1 FIXTURE=1 test-regions
+	$(MAKE) -f regions.mk Q4_PROFILE=prefix Q4_QSA=1 FIXTURE=1 test-regions all
+	cd .. && PYTHONPATH=bindings/python python3 -B tests/test_q4_prices.py -v
 
 test-plan: | $(OUT)
 	$(CC) -I.. -std=c11 -O2 -Wall -Wextra -Werror ../tests/test_q4_region_plan.c -o build/test-q4-plan
@@ -27,7 +36,7 @@ ifeq ($(FIXTURE)$(STATUS_SUFFIX),1)
 $(OUT)/probe: $(MOCK) ../tests/q4_region_probe.c ../paged/platform.h
 	$(CC) $(REGION_FLAGS) -c ../tests/q4_region_probe.c -o $@.o
 	$(LD) -static -nostdlib -z noexecstack --wrap=cc_capture_regions -o $@ \
-		$(MOCK).o $@.o build/q4-adapter.o $(PAGED)
+		$(MOCK).o $@.o $(ADAPTER) $(PAGED)
 
 .PHONY: test-regions
 test-regions: test-plan test $(OUT)/probe

@@ -21,8 +21,9 @@ static struct {
 } parent;
 
 cc_result q4_region_match(cc_cache *cache, const uint32_t *ids, uint64_t count,
-                          uint8_t *host, uint64_t capacity) {
-    parent.hit = cc_borrow(cache, ids, count, &parent.payload);
+                          uint8_t *host, uint64_t capacity, int exact) {
+    parent.hit = exact ? cc_borrow_exact(cache, ids, count, &parent.payload)
+                       : cc_borrow(cache, ids, count, &parent.payload);
     if (parent.hit.bytes > capacity || parent.hit.tokens > MAX_SEQ)
         parent.hit = (cc_result){0, 0};
     for (uint64_t i = 0; i < parent.hit.tokens; ++i) parent.ids[i] = ids[i];

@@ -67,8 +67,10 @@ a caller can choose safe intermediate cuts and supply prices for the
 [tier planner](docs/tiering.md#choose-a-complete-prefix). On the
 [llm.asm prefix path](llm-asm/README.md#compare-tiers-in-one-prefix-binary),
 the engine checks resident state first and can fall back to host checkpoints.
-That adapter still uses the longest compatible host match. A caller's price
-is an estimate. Host storage does not extend the
+The default host lookup uses the longest compatible match. On the paged
+prefix build, [explicit prices](llm-asm/regions.md#price-host-restore-and-admission)
+can select a shorter cut or recompute and skip capture before device readback.
+Prices are estimates. Host storage does not extend the
 engine's context window or remove the allocation needed for active inference.
 
 ## Choosing an integration

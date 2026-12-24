@@ -127,6 +127,11 @@ section .bss
 q4_enabled: resb 1                   ; 0 cold, 1 combined, 2 host, 3 VRAM
 %ifdef SERVE_PREFIX
 q4_vram_ok: resb 1
+%ifdef Q4_REGIONS
+extern q4_read_costs, q4_choose
+q4_priced: resb 1
+q4_skip_save: resb 1
+%endif
 %endif
 alignb 8
 q4_cache: resq 1
@@ -659,6 +664,28 @@ q4_prefill:
     dec rdx
     cmp rdx,[q4_target]
     cmova rdx,[q4_target]
+%ifdef Q4_REGIONS
+    xor r9d,r9d
+%ifdef SERVE_PREFIX
+    cmp byte [q4_priced],0
+    je .lookup
+    mov rcx,[q4_target]
+    mov r8,[q4_stride]
+    imul r8,rcx
+    add r8,[q4_fixed]
+    mov r9,[prefill_limit]
+    call q4_choose
+    test rdx,rdx
+    setz byte [q4_skip_save]
+    test rax,rax
+    jz .miss
+    mov rdi,[q4_cache]
+    mov esi,text_ids
+    mov rdx,rax
+    mov r9d,1
+.lookup:
+%endif
+%endif
     mov rcx,[q4_host]
     mov r8,[q4_payload]
 %ifdef Q4_REGIONS
@@ -719,6 +746,12 @@ q4_prefill:
     mov rsi,[position]
     cmp rsi,[q4_target]
     jne bad_shape
+%ifdef Q4_REGIONS
+%ifdef SERVE_PREFIX
+    cmp byte [q4_skip_save],0
+    jne .tail
+%endif
+%endif
     mov rcx,[q4_host]
     mov [rcx],rsi
     mov rax,[ple_prev]

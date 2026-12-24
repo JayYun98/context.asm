@@ -34,6 +34,8 @@ text_ids: resd 131072
 sample_history: resd MAX
 temperature: resd 1
 stage: resb LARGE + (512 << 10)
+stage_end:
+no_snapshot: resb 1
 fail_alloc: resb 1
 trace_state: resb 1
 alignb 8
@@ -50,6 +52,18 @@ global _start
 _start:
     mov qword [layers+320+QKV],1
     mov byte [q4_enabled],1
+%ifdef SERVE_PREFIX
+%ifdef Q4_REGIONS
+    cmp qword [rsp],8
+    jne .unpriced
+    lea rdi,[rsp+24]
+    call q4_read_costs
+    test eax,eax
+    jz bad_shape
+    mov byte [q4_priced],1
+.unpriced:
+%endif
+%endif
     cmp qword [rsp],1
     je serve_abi_loop
     cmp qword [rsp],3
@@ -78,6 +92,9 @@ _start:
     mov byte [mtp_ready],1
     jmp .index
 .not_index_mtp:
+    cmp al,'N'
+    sete [no_snapshot]
+    je .index
     cmp al,'I'
     je .index
     cmp al,'U'
@@ -143,6 +160,13 @@ gpu_alloc:
 .done:
     ret
 gpu_dma_copy:
+    cmp byte [no_snapshot],0
+    je .copy
+    cmp rdi,stage
+    jb .copy
+    cmp rdi,stage_end
+    jb bad_shape
+.copy:
     mov rcx,rdx
     rep movsb
     ret
