@@ -112,6 +112,19 @@ A short write or failed comparison stops the diagnostic build. The audit
 changes the workload; collect TTFT without it. The [4090 switch report](../benchmarks/qwen4/SWITCH.md)
 includes reproduction commands, boundary cases and the first file read cost.
 
+### Cancellation recovery
+
+Run the same two-slot disk audit with `--steps 3 --audit --cancel-after 1`.
+After the warmup the runner interrupts the first A, the switch to B, and
+the last A before restart. It requires an empty CANCEL acknowledgement,
+then compares delivered pieces and numeric IDs with a separate uninterrupted
+cold run. Even after cancellation, the next request must report the expected
+prefix length. Choose a count strictly between zero and the generation limit;
+the uninterrupted control must deliver more tokens than that. Keep these diagnostic rows separate from
+TTFT and uninterrupted audits. `make integration-prefix` exercises the ABI
+with simulated GPU state, including indexed sampling and MTP bypass checks.
+The published 4090 measurements predate this cancellation test.
+
 ## Observe individual save attempts
 
 Add `Q4_SAVE_STATUS=1` to a disk or paged build to emit a line on stderr

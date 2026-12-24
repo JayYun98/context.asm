@@ -100,6 +100,12 @@ summed to 1.226 s instead of 1.348 s, but the first request was slower and
 the two-worker wall times were close. Prefer the resident path when returns
 after displacement are rare.
 
+For engines that store ordinary KV, compare the [same byte workload](benchmarks/ordinary-kv/README.md)
+before choosing a backend. Avoiding whole-state buffers reduced [RAM copy
+time](benchmarks/ordinary-kv/COPY.md) and [restart time](benchmarks/ordinary-kv/REOPEN.md)
+in a Linux guest. Those figures exclude model execution. They cannot predict
+the time to the first token or establish equivalent durability.
+
 ## What would prove the thesis?
 
 Compare cold, native-only, RAM, file and combined paths under the same GPU budget.

@@ -98,6 +98,7 @@ $(MOCK): mock.asm mock_prefix.inc $(DEPS) $(CORE) $(DOMAIN) | $(OUT)
 test: $(MOCK)
 ifeq ($(Q4_AUDIT),1)
 	python3 -B ../tests/qwen4_switch.py $(MOCK) --mock --audit --steps 3 > $(OUT)/audit.jsonl
+	python3 -B ../tests/qwen4_switch.py $(MOCK) --mock --audit --steps 3 --cancel-after 1 > $(OUT)/cancel.jsonl
 else
 	python3 -B $(TEST) $(MOCK) $(MODE) $(TEST_ARG)
 endif

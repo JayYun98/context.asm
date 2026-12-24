@@ -73,6 +73,11 @@ _start:
     sete [q4_has_indexer]
 %ifdef Q4_QSA
 %ifndef Q4_AUDIT
+    cmp al,'M'
+    jne .not_index_mtp
+    mov byte [mtp_ready],1
+    jmp .index
+.not_index_mtp:
     cmp al,'I'
     je .index
     cmp al,'U'
