@@ -98,9 +98,56 @@ A negative difference on this workload alone does not justify new defaults.
 Check variation, p95, actual hits and eviction counts on representative recorded
 sessions. No GPU, device pricing or automatic adoption is covered here.
 
+## Replay a split of recorded sessions
+
+Use one complete `recorded` trace per session in the format above. Keep
+worker restarts in that file. Give each session a stable, non-sensitive
+ID. Reserve the evaluation sessions before tuning. Keep private inputs
+under `build/`. For example, create `build/calibration/split.json` with
+paths relative to that manifest. These names stand for your own traces.
+
+```json
+{
+  "train": {"s1": "s1.trace"},
+  "eval": {"s2": "s2.trace", "s3": "s3.trace"}
+}
+```
+
+Both maps must be nonempty. IDs start with a letter or digit and use
+ASCII letters, digits, dots, underscores or hyphens. The preflight checks
+all prompts, even requests cancelled before dispatch. It rejects duplicate
+JSON keys, repeated IDs regardless of case, example inputs and overlapping
+prompt prefixes across sessions. It compares the first 64 characters after
+Unicode normalization, case folding and whitespace folding.
+
+```sh
+python3 -B benchmarks/calibration/calibrate.py --check-sessions build/calibration/split.json
+python3 -B benchmarks/calibration/calibrate.py build/calibration/train.jsonl --sessions build/calibration/split.json build/calibration/sessions.jsonl --hits 2 --retain 0 --run build/ctx-llama build/stories.gguf
+python3 -B benchmarks/calibration/calibrate.py build/calibration/train.jsonl --sessions build/calibration/split.json build/calibration/sessions.jsonl --hits 2 --retain 0
+```
+
+Only the switch JSONL fits prices. Use the single-trace command on
+`train` sessions to choose HITS and RETAIN, then freeze them. The split
+run replays each `train` session once with caching off to check for
+matching prompt lengths and greedy IDs across sessions or with switch.
+Only `eval` contributes to the comparison. Each session, policy and trial
+starts with a fresh store. The last command rechecks the saved controls
+and all policy rows against the original split, trace contents, fit and flags.
+
+`comparison.by_session` and `comparison.overall` compare every policy
+with `fixed`, chosen before replay. Generation and wall times sum all
+trials, including late work. Wall includes reloads. The nearest-rank
+`p95_us` pools delivered TTFTs, including capture. `delta` subtracts the
+baseline for each of these three metrics. `paired_delta` gives the median
+and range of differences computed within each session and trial.
+
+Check the recorded edits, cancellations, reloads and observed evictions
+before drawing conclusions. A split cannot prove that sessions are unrelated.
+Require lower total time without a p95 regression before changing defaults.
+
 ## Stories15M replay after the page changes
 
-The commands above ran with Stories15M Q8_0 after the [reopen change](../ordinary-kv/REOPEN.md)
+The single-trace example ran with Stories15M Q8_0 after the [reopen change](../ordinary-kv/REOPEN.md)
 on a Linux x86-64 guest under Rosetta. Five switch trials fit the prices;
 five separate example trials per policy gave 40 delivered requests each.
 Times in ms. Generation and wall are median sums per trial; p95 pools
