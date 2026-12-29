@@ -144,3 +144,23 @@ In region audit builds FD 4 kind 6 follows capture time (3) before put time
 (4). It sums actual DMA argument lengths for the save only, excluding the
 24-byte header, restores and diagnostic reads. Use the matching runner
 for old region audit executables without this record.
+
+## Direct host staging
+
+Add `Q4_DIRECT=1` to the indexed partial build above (suffix
+`-partial-direct`, incompatible with `Q4_STREAM`). For a fragmented
+checkpoint, resolve pages into the private DMA buffer instead of building
+a scratch record and copying it again. A contiguous arena hit still needs
+one copy. Adjacent file pages can share reads up to 1 MiB, but each page
+must pass its original hash check. A failed read may dirty the private
+buffer; it returns a miss and supplies no parent to the next save.
+The public match and borrow APIs retain their original semantics.
+
+The serial adapter keeps IDs and a header for the next partial put.
+Indexed history comes from the existing cache entry. Plain profiles use
+the old borrow. Audit builds retain a separate snapshot when needed to
+check device bytes after staging is overwritten; use uninstrumented builds
+for timings. See [paired host measurements](../benchmarks/qwen4/HOST.md).
+
+Run `make -C llm-asm -f regions.mk Q4_PROFILE=prefix Q4_QSA=1 Q4_PARTIAL=1 Q4_DIRECT=1 test-direct-stage test-qsa-audit`
+after the prefix setup and `make paged`.

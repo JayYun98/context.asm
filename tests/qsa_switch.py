@@ -71,6 +71,25 @@ def checkpoints(root, mode, cuts):
     return records
 
 
+def host_profile(path, times):
+    # One record per host call. Audit phase order comes from independent FD 4.
+    kinds = ("pread", "pwrite", "fdatasync", "fsync", "discard", "hash", "copy")
+    rows = iter(struct.iter_unpack("<22Q", path.read_bytes()))
+    for stamp in times:
+        stats = {}
+        for phase, name in ((1, "match_ns"), (4, "put_ns")):
+            if name not in stamp["calls"]:
+                continue
+            row = next(rows, None)
+            if not row or row[0] != phase:
+                raise ValueError("missing or reordered host sample")
+            stats[name] = {k: dict(zip(("calls", "bytes", "ns"), row[i:i+3]))
+                           for k, i in zip(kinds, range(1, 22, 3))}
+        stamp["host"] = stats
+    if next(rows, None) is not None:
+        raise ValueError("unexpected host samples")
+
+
 def trial(args, root):
     cmd = command(args)
     data, phases, cuts = inputs(args.mock), PHASES, CUT
@@ -87,7 +106,12 @@ def trial(args, root):
     regions = args.mode in ("regions", "policy")
     audit_path = root / "events.bin"
     if args.audit:
-        cmd = ["sh", "-c", 'log=$1; shift; exec "$@" 4>"$log"', "audit", audit_path, *cmd]
+        if args.host_profile:
+            profile = root / "host.bin"
+            cmd = ["sh", "-c", 'a=$1; b=$2; shift 2; exec "$@" 4>"$a" 5>"$b"',
+                   "profile", audit_path, profile, *cmd]
+        else:
+            cmd = ["sh", "-c", 'log=$1; shift; exec "$@" 4>"$log"', "audit", audit_path, *cmd]
     expected, saves = expectations(args.mode)
     workers, rows = [], []
     for worker, phase in enumerate(phases):
@@ -101,6 +125,8 @@ def trial(args, root):
                         "peak_kib": times[-1]["worker_peak_kib"]})
         if args.audit:
             read_audit(audit_path, results, times, paged=True, capture=regions)
+            if args.host_profile:
+                host_profile(profile, times)
         if results[0][1] or len(results) != len(phase) + 1:
             raise ValueError("invalid warmup or missing responses")
         for key, (n, hit, pieces), stamp in zip(phase, results[1:], times[1:]):
@@ -136,6 +162,8 @@ def trial(args, root):
                     if stamp["capture_bytes"] != want:
                         raise ValueError(("capture length", i, want, stamp))
                     row["capture_bytes"] = want
+                if args.host_profile:
+                    row["host"] = stamp["host"]
                 for field in ("device_bytes", "ids", "calls", "save"):
                     row[field] = stamp[field]
             else:
@@ -176,6 +204,7 @@ def main():
     cli.add_argument("--gpu", type=int, default=0)
     cli.add_argument("--steps", type=int, default=4)
     cli.add_argument("--agent", type=Path, help="pinned coding inputs; --mock uses a byte fixture")
+    cli.add_argument("--host-profile", action="store_true", help="collect host call counters on FD 5")
     cli.add_argument("--partial", action="store_true", help="require suffix-only indexed captures")
     cli.add_argument("--audit", action="store_true")
     cli.add_argument("--cancel", action="store_true")
@@ -186,6 +215,8 @@ def main():
         cli.error("provide both weights or use --mock")
     if not 2 <= args.steps <= 64 or args.gpu < 0 or (args.mode == "cold") != (args.control is None):
         cli.error("provide --control only and always for non-cold trials; use 2..64 steps")
+    if args.host_profile and (not args.audit or args.mode != "regions"):
+        cli.error("host profiles require an instrumented regions audit")
     if args.agent and (args.cancel or args.mode == "policy"):
         cli.error("agent replay uses uninterrupted, unpriced requests")
     if args.partial and args.mode not in ("regions", "policy"):
