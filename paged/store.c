@@ -56,6 +56,11 @@ static void discard_ram(Store *s, Page *p) {
     os(__NR_madvise, (long)body(s, p), s->options.page_bytes, MADV_DONTNEED, 0, 0, 0);
 }
 
+static void discard_run(Store *s, Page *first, uint64_t count) {
+    pc_invalidate(s);
+    os(__NR_madvise, (long)body(s, first), count * s->options.page_bytes, MADV_DONTNEED, 0, 0, 0);
+}
+
 static void trim_to(Store *s, uint64_t limit) {
     Page *p = s->oldest;
     while (p && s->stats.ram_bytes > limit) {
@@ -64,16 +69,15 @@ static void trim_to(Store *s, uint64_t limit) {
             continue;
         }
         Page *first = p;
-        uint64_t bytes = 0;
-        pc_invalidate(s);
+        uint64_t count = 0;
         do {
             Page *next = p->newer;
             uncharge_ram(s, p);
-            bytes += s->options.page_bytes;
+            ++count;
             p = next;
         } while (p && p->stored && s->stats.ram_bytes > limit &&
-                 body(s, p) == body(s, first) + bytes);
-        os(__NR_madvise, (long)body(s, first), bytes, MADV_DONTNEED, 0, 0, 0);
+                 p == first + count);
+        discard_run(s, first, count);
     }
 }
 
@@ -139,39 +143,47 @@ static Page *intern(Store *s, const void *data, uint32_t bytes, int staging, Pag
     return p;
 }
 
-static int drop_page(Store *s, Page *p) {
+static int unref_page(Store *s, Page *p) {
     p->staged = NULL; /* rollback can leave a committed reference alive */
     if (--p->refs) return 0;
     Page **chain = s->index + bucket(s, p->hash);
     while (*chain != p) chain = &(*chain)->next;
     *chain = p->next;
     pc_forget_device(s, p);
-    if (p->resident) {
-        pc_invalidate(s);
-        discard_ram(s, p);
-    }
-    int reclaim = p->stored;
-    p->stored = 0;
-    recycle_page(s, p);
     --s->stats.unique_pages;
-    return reclaim;
+    return 1;
 }
 
 void pc_drop(Store *s, Entry *e) {
     if (!e) return;
-    Page *first = NULL;
-    uint64_t run = 0;
-    for (uint64_t i = 0; i < e->pages; ++i) {
-        Page *p = e->part[i];
-        if (!p || !drop_page(s, p)) continue;
-        if (run && p != first + run) {
-            pc_reclaim(s, first, run);
-            run = 0;
+    Page *ram = NULL, *file = NULL;
+    uint64_t resident = 0, stored = 0;
+    /* Both free lists are stacks. Return each run in reverse for ascending reuse. */
+    for (uint64_t i = e->pages; i; --i) {
+        Page *p = e->part[i - 1];
+        if (!p || !unref_page(s, p)) continue;
+        if (p->resident) {
+            if (resident && p + 1 != ram) {
+                discard_run(s, ram, resident);
+                resident = 0;
+            }
+            uncharge_ram(s, p);
+            ram = p;
+            ++resident;
         }
-        if (!run) first = p;
-        ++run;
+        if (p->stored) {
+            if (stored && p + 1 != file) {
+                pc_reclaim(s, file, stored);
+                stored = 0;
+            }
+            p->stored = 0;
+            file = p;
+            ++stored;
+        }
+        recycle_page(s, p);
     }
-    if (run) pc_reclaim(s, first, run);
+    if (resident) discard_run(s, ram, resident);
+    if (stored) pc_reclaim(s, file, stored);
     size_t n = footprint(e->count, e->pages);
     if (n > SMALL_ENTRY) release(e, n);
     else {
