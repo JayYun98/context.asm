@@ -162,6 +162,8 @@ def trial(args, root):
                     if stamp["capture_bytes"] != want:
                         raise ValueError(("capture length", i, want, stamp))
                     row["capture_bytes"] = want
+                if "overlap_ns" in stamp:
+                    row["overlap_ns"] = stamp["overlap_ns"]
                 if args.host_profile:
                     row["host"] = stamp["host"]
                 for field in ("device_bytes", "ids", "calls", "save"):

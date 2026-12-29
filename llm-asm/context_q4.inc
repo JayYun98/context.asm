@@ -14,6 +14,11 @@ extern cc_create, cc_match, cc_put
 %if Q4_SLOTS < 1 || Q4_SLOTS > 1024
 %error Q4_SLOTS outside core bounds
 %endif
+%ifdef Q4_OVERLAP
+%ifndef Q4_DIRECT
+%error Q4_OVERLAP requires Q4_DIRECT
+%endif
+%endif
 %ifdef Q4_REGIONS
 %ifndef Q4_PAGED
 %error Q4_REGIONS requires Q4_PAGED
@@ -109,7 +114,7 @@ q4_save_event:
     mov rax,[abi_req_id]
     mov edi,q4_event_req
     call q4_format_hex
-    mov rax,[position]
+    mov rax,[q4_target]
     mov edi,q4_event_cut
     call q4_format_hex
     mov eax,1
@@ -131,6 +136,19 @@ q4_skip_save: resb 1
 %endif
 %endif
 alignb 8
+%ifdef Q4_OVERLAP
+q4_put_result: resq 1
+%ifdef Q4_AUDIT
+q4_put_end: resq 1
+q4_suffix_start: resq 1
+q4_suffix_end: resq 1
+q4_overlap_ns: resq 1
+%endif
+q4_tid: resd 1
+alignb 16
+    resb 1 << 20
+q4_stack_top:
+%endif
 q4_cache: resq 1
 q4_host: resq 1
 q4_cached: resq 1
@@ -429,6 +447,20 @@ q4_started: resq 1
 q4_dma_bytes: resq 1
 %endif
 section .text
+q4_now:
+    sub rsp,16
+    mov eax,228                     ; clock_gettime(CLOCK_MONOTONIC)
+    mov edi,1
+    mov rsi,rsp
+    syscall
+    test rax,rax
+    jnz .done
+    imul rax,[rsp],1000000000
+    add rax,[rsp+8]
+.done:
+    add rsp,16
+    ret
+
 q4_stamp:
     push rax
     push rsi
@@ -436,16 +468,9 @@ q4_stamp:
     push rcx
     push r11
     push rdi
-    sub rsp,16
-    mov eax,228                     ; clock_gettime(CLOCK_MONOTONIC)
-    mov edi,1
-    mov rsi,rsp
-    syscall
+    call q4_now
     test rax,rax
-    jnz bad_shape
-    imul rax,[rsp],1000000000
-    add rax,[rsp+8]
-    add rsp,16
+    js bad_shape
     pop rdi
     test edi,edi
     jz .start
@@ -819,6 +844,84 @@ q4_prefill:
     call q4_event
 %endif
 %endif
+%ifdef Q4_OVERLAP
+    ; clone inherits R8 (bytes) and R9 (capture mode). No CLONE_SETTLS.
+    mov r9d,r10d
+    mov rax,[q4_target]
+    cmp rax,[abi_prompt_toks]
+    je .serial
+    mov eax,56                       ; clone: VM | FS | FILES | SIGHAND | THREAD
+    mov edi,0x10f00 | 0x100000 | 0x200000 ; PARENT_SETTID | CHILD_CLEARTID
+    mov esi,q4_stack_top
+    mov edx,q4_tid
+    mov r10d,q4_tid
+    syscall
+    test rax,rax
+    js .serial
+    jz .worker
+
+%ifdef Q4_AUDIT
+    call q4_now
+    mov [q4_suffix_start],rax
+%endif
+    mov rax,[q4_target]
+    lea rsi,[text_ids+rax*4]
+    mov rdx,[abi_prompt_toks]
+    sub rdx,rax
+    call prefill_ids
+%ifdef Q4_AUDIT
+    call q4_now
+    mov [q4_suffix_end],rax
+%endif
+.join:
+    ; Linux clears the TID and wakes a shared futex at thread exit.
+    mov edx,[q4_tid]
+    test edx,edx
+    jz .joined
+    mov eax,202                      ; futex(FUTEX_WAIT, tid, NULL)
+    mov edi,q4_tid
+    xor esi,esi
+    xor r10d,r10d
+    syscall
+    jmp .join
+.joined:
+%ifdef Q4_AUDIT
+    mov rax,[q4_suffix_end]
+    mov rdx,[q4_suffix_start]
+    test rax,rax
+    js bad_shape
+    test rdx,rdx
+    js bad_shape
+    cmp rax,[q4_put_end]
+    cmova rax,[q4_put_end]
+    cmp rdx,[q4_started]
+    cmovb rdx,[q4_started]
+    xor ecx,ecx
+    sub rax,rdx
+    cmovb rax,rcx
+    mov [q4_overlap_ns],rax
+%endif
+    jmp .report
+.worker:
+    call .put
+    mov eax,60                       ; exit this thread only
+    xor edi,edi
+    syscall
+    ud2
+.serial:
+    call .put
+%ifdef Q4_AUDIT
+    mov qword [q4_overlap_ns],-1
+%endif
+    jmp .report
+.put:
+    sub rsp,8
+%ifdef Q4_AUDIT
+    call q4_now
+    mov [q4_started],rax
+%endif
+    mov r10d,r9d
+%endif
 %ifdef Q4_REGIONS
     mov rax,[q4_end]
     sub rax,q4_regions
@@ -827,7 +930,7 @@ q4_prefill:
     div rcx
 %endif
     mov rcx,[q4_host]
-    mov rdx,[position]
+    mov rdx,[q4_target]              ; position advances during suffix prefill
     mov esi,text_ids
     mov rdi,[q4_cache]
 %ifdef Q4_REGIONS
@@ -838,7 +941,9 @@ q4_prefill:
     mov r9,[q4_cached]
     push rax
     push q4_regions
+%ifndef Q4_OVERLAP
     Q4_STAMP 0
+%endif
 %ifdef Q4_PARTIAL
     cmp r10d,2
     jne .complete
@@ -848,8 +953,30 @@ q4_prefill:
 %endif
     call q4_region_put
 .submitted:
+%ifdef Q4_OVERLAP
+    mov [q4_put_result],rax
+%ifdef Q4_AUDIT
+    call q4_now
+    mov [q4_put_end],rax
+%endif
+    add rsp,24
+    ret
+.report:
+%ifdef Q4_AUDIT
+    mov rax,[q4_put_end]
+    test rax,rax
+    js bad_shape
+    cmp qword [q4_started],0
+    jl bad_shape
+    sub rax,[q4_started]
+    mov edi,4
+    call q4_event
+%endif
+    mov rax,[q4_put_result]
+%else
     Q4_STAMP 4
     add rsp,16
+%endif
 %else
     Q4_STAMP 0
     call cc_put                     ; a failed save still leaves a valid graph
@@ -860,6 +987,12 @@ q4_prefill:
     ; Kind 5: 0 rejected, 1 whole, 2 appended. No cache operation here.
     mov edi,5
     call q4_event
+%ifdef Q4_OVERLAP
+    ; Kind 7: -1 synchronous, otherwise worker/suffix intersection in ns.
+    mov rax,[q4_overlap_ns]
+    mov edi,7
+    call q4_event
+%endif
 %endif
 %endif
 %ifdef Q4_SAVE_STATUS
