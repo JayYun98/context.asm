@@ -137,6 +137,8 @@ test-paged: paged test-tiering
 	build/test-paged-crash
 	$(CC) -D_GNU_SOURCE -std=c11 -O2 -Wall -Wextra -Werror -I. tests/test_regions.c build/storage-fault.o build/libcontext-paged.a -o build/test-regions
 	build/test-regions
+	$(CC) -D_GNU_SOURCE -std=c11 -O2 -Wall -Wextra -Werror -I. tests/test_write_runs.c build/storage-fault.o build/libcontext-paged.a -o build/test-write-runs
+	build/test-write-runs
 
 build/test-paged-ring: tests/test_paged_async.c build/libcontext-paged.a
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -DREQUIRE_RING -static -I. $^ -o $@

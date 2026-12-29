@@ -50,11 +50,12 @@ static void finish(int fd) {
     if (fd >= 0) os(__NR_close, fd, 0, 0, 0, 0, 0);
 }
 
-static int transfer(int fd, void *buf, size_t n, uint64_t off, int writing) {
+static int transfer(int fd, void *buf, size_t n, uint64_t off, int writing, size_t *progress) {
     while (n) {
         long rc = os(writing ? __NR_pwrite64 : __NR_pread64, fd, (long)buf, n, off, 0, 0);
         if (rc == -EINTR) continue;
         if (rc <= 0) return rc ? rc : -EIO;
+        if (progress) *progress += rc;
         off += rc;
         n -= rc;
         buf = (uint8_t *)buf + rc;
@@ -65,7 +66,7 @@ static int transfer(int fd, void *buf, size_t n, uint64_t off, int writing) {
 int pc_read_page(Store *s, Page *p, void *dst) {
     if (!p->stored) return -EIO;
     uint64_t off = body(s, p) - s->arena;
-    int rc = transfer(s->fd, dst, p->bytes, off, 0);
+    int rc = transfer(s->fd, dst, p->bytes, off, 0, NULL);
     if (rc) return rc;
     s->stats.read_bytes += p->bytes;
     return pc_hash(dst, p->bytes) == p->hash ? 0 : -EBADMSG;
@@ -141,7 +142,7 @@ static int read_index(int dir, Header **out) {
     int rc = -EBADMSG;
     if (n >= (long)sizeof(Header) && n <= (long)LIMIT) {
         Header *h = reserve(n);
-        rc = h ? transfer(fd, h, n, 0, 0) : -ENOMEM;
+        rc = h ? transfer(fd, h, n, 0, 0, NULL) : -ENOMEM;
         if (!rc && (!equal(h->magic, "CTXPG001", 8) || h->size != (uint64_t)n ||
                     !h->generation || !h->count || h->count > h->slots ||
                     h->slots > CC_MAX_SLOTS || !h->storage ||
@@ -250,23 +251,46 @@ done:
     return rc;
 }
 
+static int write_run(Store *s, const uint8_t *src, size_t bytes, uint64_t off) {
+    size_t done = 0;
+    int rc = transfer(s->fd, (void *)src, bytes, off, 1, &done);
+    if (rc) done &= ~(s->options.page_bytes - 1);
+    s->stats.written_bytes += done;
+    return rc;
+}
+
 static int write_data(Store *s, Entry **incoming, unsigned count) {
-    int dirty = 0;
+    const uint8_t *src = NULL;
+    Entry *owner = NULL;
+    uint64_t off = 0;
+    size_t bytes = 0;
     for (unsigned i = 0; i < count; ++i) {
         Entry *e = incoming[i];
         for (uint64_t j = 0; j < e->pages; ++j) {
             Page *p = e->part[j];
             if (p->stored || !p->projected) continue;
             if (!p->resident && !p->staged) return -EIO;
-            const void *src = p->staged ? p->staged : body(s, p);
-            int rc = transfer(s->fd, (void *)src, p->bytes, body(s, p) - s->arena, 1);
-            if (rc) return rc;
-            s->stats.written_bytes += p->bytes;
+            uint8_t *dst = body(s, p);
+            uint64_t pos = dst - s->arena;
+            const uint8_t *data = p->staged ? p->staged : dst;
+            Entry *borrowed = p->staged ? e : NULL;
+            if (bytes && (pos != off + bytes || owner != borrowed || data != src + bytes)) {
+                int rc = write_run(s, src, bytes, off);
+                if (rc) return rc;
+                bytes = 0;
+            }
+            if (!bytes) {
+                src = data;
+                owner = borrowed;
+                off = pos;
+            }
+            bytes += p->bytes;
             p->projected = 0;
-            dirty = 1;
         }
     }
-    return dirty ? os(__NR_fdatasync, s->fd, 0, 0, 0, 0, 0) : 0;
+    if (!bytes) return 0;
+    int rc = write_run(s, src, bytes, off);
+    return rc ? rc : os(__NR_fdatasync, s->fd, 0, 0, 0, 0, 0);
 }
 
 static int replace_index(Store *s, Header *h) {
@@ -275,7 +299,7 @@ static int replace_index(Store *s, Header *h) {
     if (rc && rc != -ENOENT) return rc;
     int fd = open_file(dir, NEXT, O_CREAT | O_EXCL | O_WRONLY);
     if (fd < 0) return fd;
-    rc = transfer(fd, h, h->size, 0, 1);
+    rc = transfer(fd, h, h->size, 0, 1, NULL);
     if (!rc) rc = os(__NR_fsync, fd, 0, 0, 0, 0, 0);
     long closed = os(__NR_close, fd, 0, 0, 0, 0, 0);
     if (!rc) rc = closed;
