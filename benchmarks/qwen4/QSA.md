@@ -1,5 +1,7 @@
 # QSA checkpoints across a switch and restart
 
+For partial readback and coding histories, see the [follow-up experiment](PARTIAL.md).
+
 Compare the pinned Qwen4 engine with host checkpoints only. This isolates
 the page store from VRAM prefix caching. Use the [prefix setup](../../llm-asm/regions.md),
 the [pinned pair](fetch.sh) and an isolated checkpoint domain. The runner

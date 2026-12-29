@@ -144,6 +144,30 @@ int main(void) {
     assert(save_indexed(8, 7, too_short) && puts_seen == 13);
     assert(!q4_region_put(NULL, ids, 65537, extended, sizeof(extended), 4, indexed, 7));
     assert(forks_seen == 3 && puts_seen == 13);
+#ifdef Q4_STREAM
+    /* Both the non-temporal path and ordinary unaligned fallback must
+       copy the partial last line without touching the guard bytes. */
+    _Alignas(64) uint8_t staging[sizeof(prefix) + 66];
+    for (unsigned offset = 64; offset <= 65; ++offset) {
+        memset(staging, 0x42, sizeof(staging));
+        cc_result got = q4_region_match(NULL, ids, 8, staging + offset, sizeof(prefix), 0);
+        assert(got.bytes == sizeof(prefix) && !memcmp(staging + offset, prefix, sizeof(prefix)));
+        assert(staging[offset - 1] == 0x42 && staging[offset + sizeof(prefix)] == 0x42);
+    }
+#endif
+    /* Poison all four unchanged spans; a whole put would expose holes. */
+    assert(save_indexed(8, 7, profile) == 2);
+    memset(extended + 29, 0xa5, 8);
+    memset(extended + 45, 0xa5, 8);
+    memset(extended + raw, 0xa5, 4 * 256);
+    memset(extended + pool, 0xa5, 4 * 64);
+    assert(q4_partial_put(NULL, ids, 8, extended, sizeof(extended), 4, indexed, 7) == 2);
+    assert(!q4_partial_put(NULL, ids, 8, extended, sizeof(extended), 0, indexed, 7));
+    assert(!q4_partial_put(NULL, ids, 8, extended, sizeof(extended), 4, indexed, 5));
+    assert(!q4_partial_put(NULL, ids, 8, extended, sizeof(extended)-1, 4, indexed, 7));
+    ids[1]++;
+    assert(!q4_partial_put(NULL, ids, 8, extended, sizeof(extended), 4, indexed, 7));
+    assert(forks_seen == 5 && puts_seen == 13);
     puts("Q4 plan OK: K/V, recurrent state, raw and pooled QSA, rewrites, bounds and rejection");
     return 0;
 }

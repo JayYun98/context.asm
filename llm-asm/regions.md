@@ -106,8 +106,41 @@ publishing the child.
 The [prefix fixture](../tests/test_q4_region_prefix.py) extends 2,048 tokens
 to 2,052 and checks four appends, the complete payload, restart and a rejected
 save. The [legacy fixture](../tests/test_q4_regions.py) covers FP16 and FP32.
-Both use simulated DMA. Each admitted save still transfers the entire GPU snapshot.
+Both use simulated DMA. The default still transfers every admitted snapshot in full.
 The [4090 results](../benchmarks/qwen4/QSA.md) separately check saved
 bytes, device state and greedy IDs for the indexed prefix profile. They
 include both the host staging comparison and the cost of skipping saves.
 MTP and sampled requests bypass the cache.
+
+## Partial device capture
+
+Build with `-f regions.mk Q4_PROFILE=prefix Q4_QSA=1 Q4_PARTIAL=1`.
+This creates `build/regions-prefix-qsa-partial/qwen35` under this directory.
+See [device results and commands](../benchmarks/qwen4/PARTIAL.md).
+
+Only enable this for the pinned greedy indexed profile with immutable
+previous K/V, raw index rows and completed four-token pools. There is
+**no comparison of skipped rows**. Re-run the whole-save oracle before
+changing kernels, layouts, quantization or alignment. A kernel that rewrites
+old rows invalidates this optimization. The default remains the full
+readback plus comparison. Non-indexed and new sessions use full capture.
+
+After a validated restore and an admitted extension, each growing region
+starts its DMA at `parent_tokens * stride` in both the GPU allocation and
+the child's staging layout. Fixed regions still transfer in full. The
+header comes from the host. The transfer returns the logical size and
+the mode it used. Only the partial put consumes a staging buffer with
+holes. It borrows unchanged spans from the parent and rejects ID, profile,
+layout or length failures without publishing a whole fallback. The serial
+ABI must not perform another cache operation between borrow and capture.
+Restore and its independent audit readback always visit every region.
+
+`Q4_STREAM=1` additionally selects an experimental SSE2 store loop for
+restore staging (suffix `-partial-stream`). Complete, aligned 64-byte lines
+use non-temporal stores and an SFENCE. Short tails and unaligned buffers
+use ordinary stores. The store format and DMA call count do not change.
+
+In region audit builds FD 4 kind 6 follows capture time (3) before put time
+(4). It sums actual DMA argument lengths for the save only, excluding the
+24-byte header, restores and diagnostic reads. Use the matching runner
+for old region audit executables without this record.
