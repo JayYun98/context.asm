@@ -142,6 +142,9 @@ test-paged: paged test-tiering
 	build/test-page-fill
 	$(CC) -D_GNU_SOURCE -std=c11 -O2 -Wall -Wextra -Werror -I. tests/test_write_runs.c build/storage-fault.o build/libcontext-paged.a -o build/test-write-runs
 	build/test-write-runs
+	$(CC) $(PAGED_FLAGS) -include tests/storage_fault.h -c paged/store.c -o build/store-reuse.o
+	$(CC) -D_GNU_SOURCE -std=c11 -O2 -Wall -Wextra -Werror -I. tests/test_frame_reuse.c build/store-reuse.o build/storage-fault.o build/libcontext-paged.a -o build/test-frame-reuse
+	build/test-frame-reuse
 
 build/test-paged-ring: tests/test_paged_async.c build/libcontext-paged.a
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -DREQUIRE_RING -static -I. $^ -o $@
