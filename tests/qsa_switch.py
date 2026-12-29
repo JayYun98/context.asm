@@ -49,7 +49,7 @@ def expectations(mode):
     return [0, 0, a, 0, x, b, a, c, y, y, b, x], {0: 1, 1: 1, 2: extension, 3: 1, 4: extension}
 
 
-def checkpoints(root, mode):
+def checkpoints(root, mode, cuts):
     from context_asm import Cache
 
     records = {}
@@ -64,21 +64,33 @@ def checkpoints(root, mode):
                 raise ValueError(("missing indexed profile", pos))
             key = hashlib.sha256(struct.pack(f"<{len(ids)}I", *ids)).hexdigest()
             records[key] = dict(tokens=pos, bytes=size, sha256=hashlib.sha256(hit.payload).hexdigest())
-    targets = "AY" if mode == "policy" else "AXYBC"
+    targets = "AY" if mode == "policy" else cuts
     if (generation != len(targets) or
-            sorted(v["tokens"] for v in records.values()) != sorted(CUT[k] for k in targets)):
+            sorted(v["tokens"] for v in records.values()) != sorted(cuts[k] for k in targets)):
         raise ValueError(("wrong generation or persisted cuts", generation, records))
     return records
 
 
 def trial(args, root):
-    data, cmd = inputs(args.mock), command(args)
+    cmd = command(args)
+    data, phases, cuts = inputs(args.mock), PHASES, CUT
+    if args.agent:
+        phases, cuts = ("ABCXYZ", "XYZ"), {}
+        if args.mock:
+            data = {k: seed.encode() * n + b"?" for k, seed, n in
+                    zip("ABCXYZ", "ABCABC", (152, 148, 112, 308, 288, 228))}
+        else:
+            raw = args.agent.read_bytes()
+            if hashlib.sha256(raw).hexdigest() != "b608ed395266e49071d22cc6d5102bac45c5c20e042143c6dc619154ab74a28b":
+                raise ValueError("expected pinned agent_inputs.py output")
+            data = {k: v.encode() for k, v in json.loads(raw).items()}
+    regions = args.mode in ("regions", "policy")
     audit_path = root / "events.bin"
     if args.audit:
         cmd = ["sh", "-c", 'log=$1; shift; exec "$@" 4>"$log"', "audit", audit_path, *cmd]
     expected, saves = expectations(args.mode)
     workers, rows = [], []
-    for worker, phase in enumerate(PHASES):
+    for worker, phase in enumerate(phases):
         times = []
         # Interrupt the extension after one generated token, never its cold control.
         cancel = {4: 1} if args.cancel and worker == 0 else None
@@ -88,14 +100,27 @@ def trial(args, root):
         workers.append({"wall_us": (monotonic_ns() - start) // 1000,
                         "peak_kib": times[-1]["worker_peak_kib"]})
         if args.audit:
-            read_audit(audit_path, results, times, paged=True)
+            read_audit(audit_path, results, times, paged=True, capture=regions)
         if results[0][1] or len(results) != len(phase) + 1:
             raise ValueError("invalid warmup or missing responses")
         for key, (n, hit, pieces), stamp in zip(phase, results[1:], times[1:]):
             i = len(rows)
             chunk = 4 if args.mock else 512
-            if hit != expected[i] or (n - 1) // chunk * chunk != CUT[key]:
-                raise ValueError(("unexpected cut", args.mode, i, key, n, hit, expected[i]))
+            cut = (n - 1) // chunk * chunk
+            if args.agent:
+                # Derive the boundary from the actual tokenizer. Never infer
+                # a hit or a successful append from the reported hit itself.
+                prefix = "ABCXYZ"[i - 3] if i >= 3 else None
+                want = cuts[prefix] if prefix and args.mode != "cold" else 0
+                if not cut or (3 <= i < 6 and cut <= cuts[prefix]):
+                    raise ValueError(("missing agent extension", key, n))
+                cuts.setdefault(key, cut)
+                if args.mode != "cold" and i < 6:
+                    saves[i] = 1 if i < 3 or args.mode == "full" else 2
+            else:
+                want = expected[i]
+            if hit != want or cut != cuts[key]:
+                raise ValueError(("unexpected cut", args.mode, i, key, n, hit, want))
             if len(pieces) != (1 if cancel and i == 2 else args.steps):
                 raise ValueError(("generation length", i))
             row = dict(worker=worker, key=key, tokens=n, hit=hit,
@@ -105,6 +130,12 @@ def trial(args, root):
                 size = fixed + stride * hit if hit else 0
                 if stamp["device_bytes"] != size or stamp["save"] != saves.get(i):
                     raise ValueError(("device or save path", i, size, saves.get(i), stamp))
+                if regions:
+                    keep = hit if args.partial else 0
+                    want = fixed + stride * (cut - keep) if i in saves else 0
+                    if stamp["capture_bytes"] != want:
+                        raise ValueError(("capture length", i, want, stamp))
+                    row["capture_bytes"] = want
                 for field in ("device_bytes", "ids", "calls", "save"):
                     row[field] = stamp[field]
             else:
@@ -112,17 +143,19 @@ def trial(args, root):
                     row[field] = stamp[field]
             rows.append(row)
     pages = root / "ctx.pages"
-    records = checkpoints(root, args.mode) if args.audit and args.mode != "cold" else {}
-    return dict(records=records, mode=args.mode, audit=args.audit, mock=args.mock, cancel=args.cancel,
+    records = checkpoints(root, args.mode, cuts) if args.audit and args.mode != "cold" else {}
+    return dict(records=records, mode=args.mode, partial=args.partial, agent=bool(args.agent),
+                audit=args.audit, mock=args.mock, cancel=args.cancel,
                 workers=workers if not args.audit else [], rows=rows,
                 page_blocks=pages.stat().st_blocks if pages.exists() else 0,
                 binary_sha256=hashlib.sha256(args.engine.read_bytes()).hexdigest())
 
 
 def verify(result, control):
+    count_rows = 9 if result["agent"] else 12
     if (control["mode"] != "cold" or control["cancel"] or
-            any(result[k] != control[k] for k in ("audit", "mock")) or
-            len(result["rows"]) != 12 or len(control["rows"]) != 12):
+            any(result[k] != control[k] for k in ("audit", "mock", "agent")) or
+            len(result["rows"]) != count_rows or len(control["rows"]) != count_rows):
         raise ValueError("need a matching uninterrupted cold control")
     for i, (row, ref) in enumerate(zip(result["rows"], control["rows"])):
         count = 1 if i == 2 and result["cancel"] else len(ref["pieces"])
@@ -142,6 +175,8 @@ def main():
     cli.add_argument("--mock", action="store_true")
     cli.add_argument("--gpu", type=int, default=0)
     cli.add_argument("--steps", type=int, default=4)
+    cli.add_argument("--agent", type=Path, help="pinned coding inputs; --mock uses a byte fixture")
+    cli.add_argument("--partial", action="store_true", help="require suffix-only indexed captures")
     cli.add_argument("--audit", action="store_true")
     cli.add_argument("--cancel", action="store_true")
     cli.add_argument("--control", type=Path)
@@ -151,6 +186,10 @@ def main():
         cli.error("provide both weights or use --mock")
     if not 2 <= args.steps <= 64 or args.gpu < 0 or (args.mode == "cold") != (args.control is None):
         cli.error("provide --control only and always for non-cold trials; use 2..64 steps")
+    if args.agent and (args.cancel or args.mode == "policy"):
+        cli.error("agent replay uses uninterrupted, unpriced requests")
+    if args.partial and args.mode not in ("regions", "policy"):
+        cli.error("--partial requires regions or policy")
     if args.cancel and (not args.audit or args.mode == "cold"):
         cli.error("cancellation is an audit against an uninterrupted cold worker")
     with tempfile.TemporaryDirectory() as folder:
@@ -161,6 +200,7 @@ def main():
                 cli.error("supply --whole with the audited full-save result")
             whole = json.loads(args.whole.read_text())
             if (whole["mode"] != "full" or not whole["audit"] or whole["mock"] != args.mock or
+                    whole["agent"] != bool(args.agent) or
                     any(whole["records"].get(k) != v for k, v in result["records"].items())):
                 raise ValueError("saved bytes differ from full checkpoint")
         print(json.dumps(result))

@@ -36,10 +36,13 @@ A checked item has evidence at the stated boundary. A device fixture does not es
 - [x] [Indexed prefix capture](llm-asm/regions.md#indexed-prefix-controller): append K/V, raw QSA and pooled QSA across 2,048 → 2,052 tokens. Compare full bytes with whole saves after reopening on simulated DMA.
 - [x] [Optional host pricing](llm-asm/regions.md#price-host-restore-and-admission): select a cheaper saved cut or recompute, skip unprofitable readback and repair rejected targets. Test switches, cancellation and restart on the simulated ABI.
 
+- [x] [Public coding history replay](benchmarks/calibration/README.md#prepare-public-coding-agent-histories): six independent repositories, one held out of scoring. Measure a separate forced edit, displacement, cancellation and reload trace. Fitted prices missed the p95 criterion.
+- [x] [Partial indexed capture](benchmarks/qwen4/PARTIAL.md): compare append traffic, restore readbacks, payloads and IDs to whole saves on a 4090, including three interleaved coding histories.
+
 ## Next decisions, in order
 
-- [ ] **Admission and placement:** test on independently recorded coding sessions with session-level splits. Include edits, displacement, cancellations and reload. Require lower total time without a p95 regression before changing defaults.
+- [ ] **Admission and placement:** collect longer field traces with observed edits, displacement, cancellations and reload. Test whether admission changes reuse at fixed memory. Require lower total time without a p95 regression before changing defaults.
 - [ ] **GPU:** extend beyond 4K and repeat the paired timings. Measure kernel time and peak allocation separately from sampled device utilization. Compare deferred and selective saves on longer sessions.
-- [ ] **Hybrid scope:** measure partial device readback versus the current full GPU capture. Keep sampled and MTP requests cold until separate state and continuation checks pass.
+- [ ] **Hybrid scope:** validate immutable history on additional kernels before extending partial capture. Keep sampled and MTP requests cold until separate state and continuation checks pass.
 - [ ] **Storage:** compare matched durability and integrity settings on native x86-64 with a common NVMe. Separate OS cache hits from verified physical reads. Revisit peak RSS and multi-cut work on long appends.
 - [ ] **Distribution:** decide project licensing with the maintainer. Keep upstream notices and optional build requirements visible.

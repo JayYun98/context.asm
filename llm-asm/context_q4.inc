@@ -422,6 +422,9 @@ q4_init:
 extern cc_borrow_exact
 section .bss
 q4_started: resq 1
+%ifdef Q4_REGIONS
+q4_dma_bytes: resq 1
+%endif
 section .text
 q4_stamp:
     push rax
@@ -531,6 +534,11 @@ q4_transfer:
     push r14
     push r15
     mov ebx,edi
+%ifdef Q4_REGIONS
+%ifdef Q4_AUDIT
+    mov qword [q4_dma_bytes],0
+%endif
+%endif
     mov r12,rsi
     mov r13d,q4_regions
     mov r14,[q4_host]
@@ -542,17 +550,39 @@ q4_transfer:
     add r15,[r13+8]
     mov rdi,r14
     mov rsi,[r13]
+    mov rdx,r15
+%ifdef Q4_PARTIAL
+    ; Mode 2 only on a validated indexed extension. Leave holes at
+    ; the *child* offsets. The page adapter supplies parent spans.
+    cmp ebx,2
+    jne .normal
+    mov rax,[r13+16]
+    imul rax,[q4_cached]
+    add rsi,rax
+    add rdi,rax
+    sub rdx,rax
+    jbe bad_shape
+    jmp .copy
+.normal:
+%endif
     test ebx,ebx
     jz .copy
     xchg rsi,rdi
 .copy:
-    mov rdx,r15
+%ifdef Q4_REGIONS
+%ifdef Q4_AUDIT
+    add [q4_dma_bytes],rdx
+%endif
+%endif
     call gpu_dma_copy
     add r14,r15
     add r13,Q4_DESC_BYTES
     cmp r13,[q4_end]
     jb .next
     mfence
+%ifdef Q4_PARTIAL
+    mov r10d,ebx                     ; propagate actual transfer mode to put
+%endif
     mov rax,r14
     sub rax,[q4_host]
     pop r15
@@ -767,10 +797,25 @@ q4_prefill:
     mov rax,[q4_profile]
     mov [rcx+16],rax
     xor edi,edi
+%ifdef Q4_PARTIAL
+    cmp qword [q4_cached],0
+    je .capture
+    bt qword [q4_profile],59
+    jnc .capture
+    mov edi,2
+.capture:
+%endif
     Q4_STAMP 0
     call q4_transfer
     Q4_STAMP 3
     mov r8,rax
+%ifdef Q4_REGIONS
+%ifdef Q4_AUDIT
+    mov rax,[q4_dma_bytes]          ; kind 6: bytes submitted, excluding header
+    mov edi,6
+    call q4_event
+%endif
+%endif
 %ifdef Q4_REGIONS
     mov rax,[q4_end]
     sub rax,q4_regions
@@ -783,12 +828,23 @@ q4_prefill:
     mov esi,text_ids
     mov rdi,[q4_cache]
 %ifdef Q4_REGIONS
+%ifdef Q4_PARTIAL
+    extern q4_partial_put
+%endif
     extern q4_region_put
     mov r9,[q4_cached]
     push rax
     push q4_regions
     Q4_STAMP 0
+%ifdef Q4_PARTIAL
+    cmp r10d,2
+    jne .complete
+    call q4_partial_put
+    jmp .submitted
+.complete:
+%endif
     call q4_region_put
+.submitted:
     Q4_STAMP 4
     add rsp,16
 %else

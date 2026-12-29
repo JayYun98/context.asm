@@ -47,19 +47,24 @@ def expected(mode, counts, chunk):
             b if host else 0, 0, 0, a if file else 0, a if file else 0, extension]
 
 
-def read_audit(path, results, times, *, paged=False):
+def read_audit(path, results, times, *, paged=False, capture=False):
     # The ABI loop is serial. Reject extra, duplicate and reordered records.
     phases = ("", "match_ns", "restore_ns", "capture_ns", "put_ns")
     records = iter(struct.iter_unpack("<IIq", path.read_bytes()))
     for req, (_, _, pieces) in enumerate(results, 1):
         size, ids, calls, last = 0, [], {}, 0
         saved = None
+        transferred = 0
         while len(ids) < len(pieces):
             record = next(records, None)
             if record is None or record[0] != req:
                 raise AssertionError(("missing audit ID", req, record))
             _, kind, value = record
-            if paged and kind == 5:
+            if capture and kind == 6:
+                if ids or transferred or last != 3 or value <= 0:
+                    raise AssertionError(("unexpected capture length", record))
+                transferred = value
+            elif paged and kind == 5:
                 if ids or last != 4 or value not in (0, 1, 2):
                     raise AssertionError(("unexpected save result", record))
                 last, saved = kind, value
@@ -77,6 +82,10 @@ def read_audit(path, results, times, *, paged=False):
                 ids.append(value)
         if bool(size) != ("restore_ns" in calls) or ("capture_ns" in calls) != ("put_ns" in calls):
             raise AssertionError(("incomplete audit", req))
+        if capture:
+            if bool(transferred) != ("capture_ns" in calls):
+                raise AssertionError(("incomplete capture", req))
+            times[req-1]["capture_bytes"] = transferred
         if paged:
             if ("put_ns" in calls) != (saved is not None):
                 raise AssertionError(("missing paged result", req))
