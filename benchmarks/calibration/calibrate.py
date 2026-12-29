@@ -183,8 +183,9 @@ def normalized(prompt):
 
 def workload(path):
     spec = load_json(path.read_text())
-    if set(spec) != {"origin", "prompts", "workers"} or spec["origin"] not in ("example", "recorded"):
-        raise ValueError("expected example or recorded workload")
+    if set(spec) != {"origin", "prompts", "workers"} or spec["origin"] not in (
+            "example", "recorded", "synthetic"):
+        raise ValueError("expected example, recorded or synthetic workload")
     prompts = spec["prompts"]
     if spec["origin"] == "recorded":
         example = load_json(Path(__file__).with_name("coding.trace").read_text())
