@@ -45,23 +45,40 @@ void pc_touch(Store *s, Page *p) {
     s->newest = p;
 }
 
-static void discard_ram(Store *s, Page *p) {
+static void uncharge_ram(Store *s, Page *p) {
     unlink_ram(s, p);
     p->resident = 0;
     s->stats.ram_bytes -= s->options.page_bytes;
+}
+
+static void discard_ram(Store *s, Page *p) {
+    uncharge_ram(s, p);
     os(__NR_madvise, (long)body(s, p), s->options.page_bytes, MADV_DONTNEED, 0, 0, 0);
 }
 
-void pc_trim(Store *s) {
+static void trim_to(Store *s, uint64_t limit) {
     Page *p = s->oldest;
-    while (p && s->stats.ram_bytes > s->stats.ram_limit) {
-        Page *next = p->newer;
-        if (p->stored) {
-            pc_invalidate(s);
-            discard_ram(s, p);
+    while (p && s->stats.ram_bytes > limit) {
+        if (!p->stored) {
+            p = p->newer;
+            continue;
         }
-        p = next;
+        Page *first = p;
+        uint64_t bytes = 0;
+        pc_invalidate(s);
+        do {
+            Page *next = p->newer;
+            uncharge_ram(s, p);
+            bytes += s->options.page_bytes;
+            p = next;
+        } while (p && p->stored && s->stats.ram_bytes > limit &&
+                 body(s, p) == body(s, first) + bytes);
+        os(__NR_madvise, (long)body(s, first), bytes, MADV_DONTNEED, 0, 0, 0);
     }
+}
+
+void pc_trim(Store *s) {
+    trim_to(s, s->stats.ram_limit);
 }
 
 static Page *new_page(Store *s) {
@@ -76,7 +93,21 @@ static Page *new_page(Store *s) {
     return s->high < limit ? s->pages + s->high++ : NULL;
 }
 
-static Page *intern(Store *s, const void *data, uint32_t bytes, int staging) {
+static void recycle_page(Store *s, Page *p) {
+    uint64_t id = p - s->pages;
+    if (id < s->high) {
+        Page **list = s->fd < 0 || id < s->legacy_extents ? &s->free : &s->spare;
+        p->next = *list;
+        *list = p;
+    }
+}
+
+static void cancel_fill(Store *s, Page *p) {
+    os(__NR_madvise, (long)body(s, p), s->options.page_bytes, MADV_DONTNEED, 0, 0, 0);
+    recycle_page(s, p);
+}
+
+static Page *intern(Store *s, const void *data, uint32_t bytes, int staging, Page *filled) {
     uint64_t hash = pc_hash(data, bytes);
     Page **chain = s->index + bucket(s, hash);
     for (Page *p = *chain; p; p = p->next) {
@@ -90,17 +121,18 @@ static Page *intern(Store *s, const void *data, uint32_t bytes, int staging) {
             if (!p->staged && (!staging || !p->resident) && pc_load(s, p)) continue;
             if (!equal(p->staged ? p->staged : body(s, p), data, bytes)) continue;
         }
+        if (filled) cancel_fill(s, filled);
         ++p->refs;
         return p;
     }
-    Page *p = new_page(s);
+    Page *p = filled ? filled : new_page(s);
     if (!p) return NULL;
     *p = (Page){.refs = 1, .bytes = bytes, .hash = hash, .next = *chain};
     *chain = p;
     if (staging && !s->stats.ram_limit) {
         p->staged = data;
     } else {
-        copy(body(s, p), data, bytes);
+        if (!filled) copy(body(s, p), data, bytes);
         pc_touch(s, p);
     }
     ++s->stats.unique_pages;
@@ -120,12 +152,7 @@ static int drop_page(Store *s, Page *p) {
     }
     int reclaim = p->stored;
     p->stored = 0;
-    uint64_t id = p - s->pages;
-    if (id < s->high) {
-        Page **list = s->fd < 0 || id < s->legacy_extents ? &s->free : &s->spare;
-        p->next = *list;
-        *list = p;
-    }
+    recycle_page(s, p);
     --s->stats.unique_pages;
     return reclaim;
 }
@@ -374,7 +401,7 @@ static int fill_entry(Store *s, Entry *e, const uint8_t *ptr, int staging) {
     uint64_t left = e->bytes;
     for (uint64_t i = 0; i < e->pages; ++i) {
         uint64_t bytes = left < s->options.page_bytes ? left : s->options.page_bytes;
-        Page *p = intern(s, ptr, bytes, staging);
+        Page *p = intern(s, ptr, bytes, staging, NULL);
         if (!p) return staging ? -ENOSPC : -ENOMEM;
         append(e, i, p);
         ptr += bytes;
@@ -520,7 +547,7 @@ static Page *edited_page(Store *s, Page *p, uint64_t start, uint64_t bytes,
         uint64_t stop = r->offset + r->bytes;
         if (r->offset <= start && stop >= end) {
             if (stop == end) ++*cursor;
-            return intern(s, (const uint8_t *)r->data + (start - r->offset), bytes, 0);
+            return intern(s, (const uint8_t *)r->data + (start - r->offset), bytes, 0, NULL);
         }
     }
     uint8_t *dst = (uint8_t *)s->scratch;
@@ -544,7 +571,7 @@ static Page *edited_page(Store *s, Page *p, uint64_t start, uint64_t bytes,
         if (hi < r->offset + r->bytes) break;
         ++*cursor;
     }
-    return intern(s, dst, bytes, 0);
+    return intern(s, dst, bytes, 0, NULL);
 }
 
 PUBLIC int64_t cc_fork(cc_cache *cache, cc_span base, cc_span target, uint64_t bytes,
@@ -600,12 +627,16 @@ static uint64_t region_size(Entry *src, const cc_region *regions, uint64_t count
     return end == src->bytes ? bytes : 0;
 }
 
-static int append_span(Store *s, Entry *dst, uint64_t *pos, Entry *src,
+typedef struct {
+    uint64_t pos;
+    Page *frame;
+} RegionFill;
+
+static int append_span(Store *s, Entry *dst, RegionFill *fill, Entry *src,
                        uint64_t offset, const uint8_t *data, uint64_t bytes) {
     uint64_t page = s->options.page_bytes;
-    uint8_t *scratch = (uint8_t *)s->scratch;
     while (bytes) {
-        uint64_t index = *pos / page, used = *pos % page;
+        uint64_t index = fill->pos / page, used = fill->pos % page;
         uint64_t size = dst->bytes - index * page;
         if (size > page) size = page;
         uint64_t n = size - used;
@@ -630,16 +661,24 @@ static int append_span(Store *s, Entry *dst, uint64_t *pos, Entry *src,
             offset += n;
         } else data += n;
         if (n < size) {
-            copy(scratch + used, input, n);
-            if (used + n == size) p = intern(s, scratch, size, 0);
+            if (!used) {
+                fill->frame = new_page(s);
+                if (!fill->frame) return -ENOMEM;
+            }
+            uint8_t *out = body(s, fill->frame);
+            copy(out + used, input, n);
+            if (used + n == size) {
+                p = intern(s, out, size, 0, fill->frame);
+                fill->frame = NULL;
+            }
         } else if (!p) {
-            p = intern(s, input, size, !src && s->fd >= 0);
+            p = intern(s, input, size, !src && s->fd >= 0, NULL);
         }
         if (used + n == size) {
             if (!p) return -ENOMEM;
             append(dst, index, p);
         }
-        *pos += n;
+        fill->pos += n;
         bytes -= n;
     }
     return 0;
@@ -664,19 +703,21 @@ PUBLIC int64_t cc_capture_regions(cc_cache *cache, cc_span parent, cc_span child
     if (s->clock == UINT64_MAX) return -EOVERFLOW;
     Entry *dst = pc_entry(s, child.ids, child.count, bytes);
     if (!dst) return -ENOMEM;
-    uint64_t start = 0, pos = 0;
+    RegionFill fill = {0};
+    uint64_t start = 0;
     int rc = 0;
     for (uint64_t i = 0; i < count && !rc; ++i) {
         const cc_region *r = regions + i;
         if (!r->bytes) continue;
         uint64_t end = r->parent_offset + r->parent_bytes;
         uint64_t keep = r->op == CC_REGION_APPEND ? end : r->parent_offset;
-        rc = append_span(s, dst, &pos, src, start, NULL, keep - start);
-        if (!rc) rc = append_span(s, dst, &pos, NULL, 0, r->data, r->bytes);
+        rc = append_span(s, dst, &fill, src, start, NULL, keep - start);
+        if (!rc) rc = append_span(s, dst, &fill, NULL, 0, r->data, r->bytes);
         start = end;
     }
-    if (!rc) rc = append_span(s, dst, &pos, src, start, NULL, src->bytes - start);
+    if (!rc) rc = append_span(s, dst, &fill, src, start, NULL, src->bytes - start);
     if (rc) {
+        if (fill.frame) cancel_fill(s, fill.frame);
         pc_drop(s, dst);
         pc_trim(s);
         return *s->status = rc;
@@ -709,17 +750,29 @@ static void retain(Store *s, Entry *e, const uint8_t *state) {
     uint64_t staged = s->imported ? s->imported->size : 0;
     uint64_t keep = (s->stats.ram_limit - staged) / s->options.page_bytes;
     if (!keep) return;
+    /* Protect the retained tail before making room. Otherwise a missing
+       first page can evict a later hit, forcing another copy and eviction. */
     uint64_t skip = e->distinct > keep ? e->distinct - keep : 0;
-    for (uint64_t i = 0; i < e->pages; ++i) {
+    uint64_t start = 0;
+    while (skip) {
+        if (e->part[start]->read_index == start) --skip;
+        ++start;
+    }
+    uint64_t need = 0;
+    for (uint64_t i = start; i < e->pages; ++i) {
         Page *p = e->part[i];
         if (i != p->read_index) continue;
-        if (skip) {
-            --skip;
-            continue;
-        }
+        if (p->resident) pc_touch(s, p);
+        else need += s->options.page_bytes;
+    }
+    if (!need) return;
+    trim_to(s, s->stats.ram_limit - need);
+    /* Rebuild recency in original page order, independent of the hit mix. */
+    for (uint64_t i = start; i < e->pages; ++i) {
+        Page *p = e->part[i];
+        if (i != p->read_index) continue;
         if (!p->resident) copy(body(s, p), state + i * s->options.page_bytes, p->bytes);
         pc_touch(s, p);
-        if (s->stats.ram_bytes > s->stats.ram_limit) pc_trim(s);
     }
 }
 
