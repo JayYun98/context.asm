@@ -137,6 +137,9 @@ test-paged: paged test-tiering
 	build/test-paged-crash
 	$(CC) -D_GNU_SOURCE -std=c11 -O2 -Wall -Wextra -Werror -I. tests/test_regions.c build/storage-fault.o build/libcontext-paged.a -o build/test-regions
 	build/test-regions
+	$(CC) $(PAGED_FLAGS) -include benchmarks/qwen4/host_profile.h -c paged/store.c -o build/store-fill.o
+	$(CC) -D_GNU_SOURCE -std=c11 -O2 -Wall -Wextra -Werror -I. tests/test_page_fill.c build/store-fill.o build/storage-fault.o build/libcontext-paged.a -o build/test-page-fill
+	build/test-page-fill
 	$(CC) -D_GNU_SOURCE -std=c11 -O2 -Wall -Wextra -Werror -I. tests/test_write_runs.c build/storage-fault.o build/libcontext-paged.a -o build/test-write-runs
 	build/test-write-runs
 
