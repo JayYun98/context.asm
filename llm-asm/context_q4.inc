@@ -137,6 +137,9 @@ q4_cached: resq 1
 q4_target: resq 1
 q4_capacity: resq 1
 q4_payload: resq 1
+%ifdef Q4_DIRECT
+global q4_profile:hidden
+%endif
 q4_profile: resq 1
 q4_fixed: resq 1
 q4_stride: resq 1

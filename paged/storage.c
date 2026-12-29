@@ -72,6 +72,20 @@ int pc_read_page(Store *s, Page *p, void *dst) {
     return pc_hash(dst, p->bytes) == p->hash ? 0 : -EBADMSG;
 }
 
+/* The caller establishes consecutive nonresident file pages. Verify
+   every page before the staging buffer can be used or retained. */
+int pc_read_run(Store *s, Page *first, uint64_t count, uint8_t *dst) {
+    if (count == 1) return pc_read_page(s, first, dst);
+    size_t stride = s->options.page_bytes;
+    size_t bytes = (count - 1) * stride + first[count - 1].bytes;
+    int rc = transfer(s->fd, dst, bytes, body(s, first) - s->arena, 0, NULL);
+    if (rc) return rc;
+    s->stats.read_bytes += bytes;
+    for (uint64_t i = 0; i < count; ++i)
+        if (pc_hash(dst + i * stride, first[i].bytes) != first[i].hash) return -EBADMSG;
+    return 0;
+}
+
 int pc_load(Store *s, Page *p) {
     if (!p->resident) {
         int rc = pc_read_page(s, p, body(s, p));

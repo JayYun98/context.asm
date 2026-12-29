@@ -37,6 +37,7 @@ A checked item has evidence at the stated boundary. A device fixture does not es
 - [x] [Optional host pricing](llm-asm/regions.md#price-host-restore-and-admission): select a cheaper saved cut or recompute, skip unprofitable readback and repair rejected targets. Test switches, cancellation and restart on the simulated ABI.
 
 - [x] [Public coding history replay](benchmarks/calibration/README.md#prepare-public-coding-agent-histories): six independent repositories, one held out of scoring. Measure a separate forced edit, displacement, cancellation and reload trace. Fitted prices missed the p95 criterion.
+- [x] [Host staging and page I/O](benchmarks/qwen4/HOST.md): profile writes, direct restore and bounded file reads on the indexed partial path. Keep direct staging opt-in.
 - [x] [Partial indexed capture](benchmarks/qwen4/PARTIAL.md): compare append traffic, restore readbacks, payloads and IDs to whole saves on a 4090, including three interleaved coding histories.
 
 ## Next decisions, in order

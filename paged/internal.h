@@ -124,6 +124,7 @@ void pc_trim(Store *);
 int pc_rebudget(Store *, uint64_t ram, uint64_t storage);
 int pc_load(Store *, Page *);
 int pc_read_page(Store *, Page *, void *);
+int pc_read_run(Store *, Page *, uint64_t, uint8_t *);
 int pc_commit(Store *, Entry **plan, Entry **incoming, unsigned count);
 uint64_t pc_bind(Store *, uint64_t, uint64_t);
 void pc_detach(Store *);

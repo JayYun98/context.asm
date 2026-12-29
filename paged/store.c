@@ -738,8 +738,24 @@ static int contiguous_tier(Store *s, Entry *e) {
     return first->resident ? CC_RAM : CC_FILE;
 }
 
-static Record *lookup(Store *s, const uint32_t *ids, uint64_t count, unsigned mode,
-                      const void **borrowed) {
+/* Bound the interval between verifications. Stop at repeats, tier
+   boundaries and holes. Only disposable host staging uses read runs. */
+#ifndef PC_STAGE_WINDOW
+#define PC_STAGE_WINDOW (1u << 20)
+#endif
+static uint64_t read_run(Store *s, Entry *e, uint64_t i, uint64_t epoch) {
+    uint64_t n = 1;
+    while (n < PC_STAGE_WINDOW / s->options.page_bytes && i + n < e->pages) {
+        Page *p = e->part[i + n];
+        if (p != e->part[i + n - 1] + 1 || !p->stored || p->resident ||
+            (epoch && p->seen == epoch)) break;
+        ++n;
+    }
+    return n;
+}
+
+static Record *lookup_into(Store *s, const uint32_t *ids, uint64_t count, unsigned mode,
+                           const void **borrowed, uint8_t *stage, uint64_t capacity) {
     ++s->stats.requests;
     pc_progress(s, 0);
     Entry *e = pc_best(s, ids, count);
@@ -747,12 +763,16 @@ static Record *lookup(Store *s, const uint32_t *ids, uint64_t count, unsigned mo
     if (s->imported && s->imported->count <= count &&
         (mode != 3 || s->imported->count == count) &&
         (!e || e->count <= s->imported->count) && imported_matches(s, ids, s->imported->count)) {
+        if (stage && s->imported->bytes > capacity) {
+            ++s->stats.misses;
+            return NULL;
+        }
         *s->tier = CC_RAM;
         ++s->stats.ram_hits;
         s->stats.reused_tokens += s->imported->count;
         return s->imported;
     }
-    if (!e) {
+    if (!e || (stage && e->bytes > capacity)) {
         ++s->stats.misses;
         return NULL;
     }
@@ -765,10 +785,12 @@ static Record *lookup(Store *s, const uint32_t *ids, uint64_t count, unsigned mo
         if (direct == CC_FILE) {
             /* These frames are all nonresident. Publish only after the
                last page passes, so a partial read cannot seed RAM hits. */
-            for (uint64_t i = 0; i < e->pages; ++i) {
+            for (uint64_t i = 0; i < e->pages;) {
                 Page *p = e->part[i];
-                if (pc_read_page(s, p, body(s, p))) {
-                    os(__NR_madvise, (long)base, (i + 1) * s->options.page_bytes,
+                uint64_t n = stage ? read_run(s, e, i, 0) : 1;
+                i += n;
+                if (!p->stored || pc_read_run(s, p, n, body(s, p))) {
+                    os(__NR_madvise, (long)base, i * s->options.page_bytes,
                        MADV_DONTNEED, 0, 0, 0);
                     ++s->stats.rejected;
                     ++s->stats.misses;
@@ -786,14 +808,17 @@ static Record *lookup(Store *s, const uint32_t *ids, uint64_t count, unsigned mo
         e->last = ++s->clock;
         return r;
     }
-    r->size = sizeof(*r) + e->count * 4 + e->bytes;
-    copy(r->magic, "CTXASM01", 8);
-    copy(r->domain, s->domain, sizeof(r->domain));
-    r->reserved = 0;
-    copy(r->ids, tokens(e), e->count * 4);
+    uint8_t *dst = stage;
+    if (!dst) {
+        r->size = sizeof(*r) + e->count * 4 + e->bytes;
+        copy(r->magic, "CTXASM01", 8);
+        copy(r->domain, s->domain, sizeof(r->domain));
+        r->reserved = 0;
+        copy(r->ids, tokens(e), e->count * 4);
+        dst = (uint8_t *)r + sizeof(*r) + e->count * 4;
+    }
     uint64_t epoch = ++s->clock;
     unsigned sources = 0;
-    uint8_t *dst = (uint8_t *)r + sizeof(*r) + e->count * 4;
     const uint8_t *state = dst;
     for (uint64_t i = 0; i < e->pages; ++i) {
         Page *p = e->part[i];
@@ -807,12 +832,23 @@ static Record *lookup(Store *s, const uint32_t *ids, uint64_t count, unsigned mo
         } else if (p->resident) {
             sources |= 1u << CC_RAM;
             copy(dst, body(s, p), p->bytes);
-        } else if (!pc_read_page(s, p, dst)) {
-            sources |= 1u << CC_FILE;
         } else {
-            ++s->stats.rejected;
-            ++s->stats.misses;
-            return NULL;
+            uint64_t n = stage && !s->device && p->stored ? read_run(s, e, i, epoch) : 1;
+            if (pc_read_run(s, p, n, dst)) {
+                ++s->stats.rejected;
+                ++s->stats.misses;
+                return NULL;
+            }
+            sources |= 1u << CC_FILE;
+            for (uint64_t j = 1; j < n; ++j) {
+                p[j].seen = epoch;
+                p[j].read_index = i + j;
+            }
+            dst += (n - 1) * s->options.page_bytes + p[n - 1].bytes;
+            p->seen = epoch;
+            p->read_index = i;
+            i += n - 1;
+            continue;
         }
         p->seen = epoch;
         p->read_index = i;
@@ -839,6 +875,37 @@ static Record *lookup(Store *s, const uint32_t *ids, uint64_t count, unsigned mo
     }
     s->stats.reused_tokens += e->count;
     return r;
+}
+
+static Record *lookup(Store *s, const uint32_t *ids, uint64_t count, unsigned mode,
+                      const void **borrowed) {
+    return lookup_into(s, ids, count, mode, borrowed, NULL, 0);
+}
+
+/* Private, disposable staging only. A rejected later page can leave a prefix in stage. */
+__attribute__((visibility("hidden")))
+cc_result pc_stage(cc_cache *cache, const uint32_t *ids, uint64_t count,
+                   uint8_t *stage, uint64_t capacity, int exact, const void **audit) {
+    Store *s = cache ? cc_backend_get(cache) : NULL;
+    if (audit) *audit = NULL;
+    if (!s) return (cc_result){0, 0};
+    *s->tier = CC_MISS;
+    if (!ids || !count || count > CC_MAX_TOKENS || !stage) return (cc_result){0, 0};
+
+    const void *view = NULL;
+    Record *r = lookup_into(s, ids, count, exact ? 3 : 2, &view, stage, capacity);
+    if (!r) return (cc_result){0, 0};
+    if (r == s->imported) view = (const uint8_t *)r + sizeof(*r) + 4 * r->count;
+    if (view) copy(stage, view, r->bytes);
+    if (audit) {
+        if (!view) {
+            uint8_t *snapshot = (uint8_t *)(r + 1);
+            copy(snapshot, stage, r->bytes);
+            view = snapshot;
+        }
+        *audit = view;
+    }
+    return (cc_result){r->count, r->bytes};
 }
 
 /* Resolve like a borrow. A contiguous RAM span is already complete.

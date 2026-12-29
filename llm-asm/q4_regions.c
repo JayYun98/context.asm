@@ -1,5 +1,3 @@
-/* cc_borrow expires at the next cache operation. Only the host copy
-   may be overwritten between lookup and save in the serial ABI loop. */
 #include "paged.h"
 #ifdef Q4_STREAM
 #include <emmintrin.h>
@@ -17,23 +15,23 @@ typedef struct __attribute__((packed, may_alias)) {
     uint64_t profile;
 } Q4Header;
 
+#ifdef Q4_DIRECT
+extern uint64_t q4_profile;
+cc_result pc_stage(cc_cache *, const uint32_t *, uint64_t, uint8_t *, uint64_t,
+                   int, const void **) __attribute__((visibility("hidden")));
+#endif
+
 static struct {
+#ifdef Q4_DIRECT
+    Q4Header header;
+#endif
     const void *payload;
     cc_result hit;
     uint32_t ids[MAX_SEQ];
 } parent;
 
-cc_result q4_region_match(cc_cache *cache, const uint32_t *ids, uint64_t count,
-                          uint8_t *host, uint64_t capacity, int exact) {
-    parent.hit = exact ? cc_borrow_exact(cache, ids, count, &parent.payload)
-                       : cc_borrow(cache, ids, count, &parent.payload);
-    if (parent.hit.bytes > capacity || parent.hit.tokens > MAX_SEQ)
-        parent.hit = (cc_result){0, 0};
-    for (uint64_t i = 0; i < parent.hit.tokens; ++i) parent.ids[i] = ids[i];
+static void copy_borrowed(uint8_t *host, uint64_t bytes) {
     const uint8_t *src = parent.payload;
-    /* The dual-mapped staging area is disjoint from the cache. Keep
-       the bound local so byte stores cannot force a reload per byte. */
-    const uint64_t bytes = parent.hit.bytes;
     uint64_t i = 0;
 #ifdef Q4_STREAM
     /* Write complete cache lines once. The GPU consumes this staging
@@ -49,10 +47,39 @@ cc_result q4_region_match(cc_cache *cache, const uint32_t *ids, uint64_t count,
     }
 #endif
     for (; i < bytes; ++i) host[i] = src[i];
+}
+
+cc_result q4_region_match(cc_cache *cache, const uint32_t *ids, uint64_t count,
+                          uint8_t *host, uint64_t capacity, int exact) {
+#ifdef Q4_DIRECT
+    if ((q4_profile >> 59) & 1) {
+        parent.payload = 0;
+        const void **audit = 0;
+#ifdef Q4_AUDIT
+        audit = &parent.payload;
+#endif
+        parent.hit = pc_stage(cache, ids, count, host, capacity, exact, audit);
+        const Q4Header *header = (const void *)host;
+        if (parent.hit.bytes < sizeof(*header) || parent.hit.tokens > MAX_SEQ ||
+            header->position != parent.hit.tokens || header->profile != q4_profile) {
+            parent.payload = 0;
+            parent.hit = (cc_result){0, 0};
+        } else {
+            parent.header = *header;
+        }
+    } else
+#endif
+    {
+        parent.hit = exact ? cc_borrow_exact(cache, ids, count, &parent.payload)
+                           : cc_borrow(cache, ids, count, &parent.payload);
+        if (parent.hit.bytes > capacity || parent.hit.tokens > MAX_SEQ)
+            parent.hit = (cc_result){0, 0};
+        copy_borrowed(host, parent.hit.bytes);
+    }
+    for (uint64_t i = 0; i < parent.hit.tokens; ++i) parent.ids[i] = ids[i];
     return parent.hit;
 }
 
-/* Audit the same borrowed bytes without invalidating the extension parent. */
 const void *q4_region_source(void) {
     return parent.payload;
 }
@@ -78,6 +105,12 @@ static int same_history(const uint8_t *a, const uint8_t *b, uint64_t bytes) {
 static int partition(cc_region *out, const Q4Region *plan, uint64_t n,
                      const uint8_t *child, uint64_t bytes, uint64_t count, int partial) {
     const Q4Header *old = parent.payload, *next = (const void *)child;
+#ifdef Q4_DIRECT
+    if ((q4_profile >> 59) & 1) {
+        if (!partial) return 0;
+        old = &parent.header;
+    }
+#endif
     if (parent.hit.bytes < sizeof(*old) || bytes < sizeof(*next) ||
         old->position != parent.hit.tokens || next->position != count ||
         old->profile != next->profile) return 0;
