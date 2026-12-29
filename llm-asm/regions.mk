@@ -2,10 +2,11 @@
 override Q4_PAGED := 1
 STREAM := $(if $(filter 1,$(Q4_STREAM)),-stream)
 DIRECT := $(if $(filter 1,$(Q4_DIRECT)),-direct)
+OVERLAP := $(if $(filter 1,$(Q4_OVERLAP)),-overlap)
 AUDIT := $(if $(filter 1,$(Q4_AUDIT)),-audit)
 STAGING := $(STREAM)$(DIRECT)$(if $(DIRECT),$(AUDIT))
 REGION_MODE := $(if $(filter prefix,$(Q4_PROFILE)),-prefix)$(if $(filter 1,$(FIXTURE)),-fixture)
-override OUT := build/regions$(REGION_MODE)$(if $(filter 1,$(Q4_SAVE_STATUS)),-status)$(if $(filter 1,$(Q4_QSA)),-qsa)$(if $(filter 1,$(Q4_PARTIAL)),-partial)$(STREAM)$(DIRECT)$(AUDIT)
+override OUT := build/regions$(REGION_MODE)$(if $(filter 1,$(Q4_SAVE_STATUS)),-status)$(if $(filter 1,$(Q4_QSA)),-qsa)$(if $(filter 1,$(Q4_PARTIAL)),-partial)$(STREAM)$(DIRECT)$(OVERLAP)$(AUDIT)
 override CORE := $(abspath build/q4-regions$(if $(filter prefix,$(Q4_PROFILE)),-prefix)$(STAGING).o)
 include Makefile
 FLAGS += -DQ4_REGIONS
@@ -35,6 +36,13 @@ ADAPTER_FLAGS := -DQ4_DIRECT $(if $(AUDIT),-DQ4_AUDIT)
 FLAGS += -DQ4_DIRECT
 endif
 
+ifeq ($(Q4_OVERLAP),1)
+ifneq ($(Q4_DIRECT),1)
+$(error Q4_OVERLAP requires Q4_DIRECT=1)
+endif
+FLAGS += -DQ4_OVERLAP
+endif
+
 build/q4-adapter$(STAGING).o: q4_regions.c ../paged.h ../context.h | $(OUT)
 	$(CC) $(REGION_FLAGS) $(ADAPTER_FLAGS) $(if $(STREAM),-DQ4_STREAM) -c $< -o $@
 
@@ -54,14 +62,14 @@ $(CORE): $(ADAPTER) $(PAGED)
 QSA_MOCK := FIXTURE=1 Q4_PROFILE=prefix Q4_PAGED=1 Q4_QSA=1 Q4_AUDIT=1
 WHOLE := build/prefix-paged-fixture-2-qsa-audit/mock
 INDEXED := build/regions-prefix-fixture-qsa-audit/mock
-PARTIAL := build/regions-prefix-fixture-qsa-partial$(DIRECT)-audit/mock
+PARTIAL := build/regions-prefix-fixture-qsa-partial$(DIRECT)$(OVERLAP)-audit/mock
 TRIAL := PYTHONPATH=../bindings/python python3 -B ../tests/qsa_switch.py --mock --audit
 
 test-qsa-audit: | $(OUT)
 	$(CC) -I.. -std=c11 -O2 -Wall -Wextra -Werror -DQ4_STREAM ../tests/test_q4_region_plan.c -o build/test-q4-stream
 	build/test-q4-stream
 	$(MAKE) $(QSA_MOCK) $(WHOLE)
-	$(MAKE) -f regions.mk $(QSA_MOCK) Q4_PARTIAL=0 Q4_STREAM=0 Q4_DIRECT=0 $(INDEXED)
+	$(MAKE) -f regions.mk $(QSA_MOCK) Q4_PARTIAL=0 Q4_STREAM=0 Q4_DIRECT=0 Q4_OVERLAP=0 $(INDEXED)
 	$(TRIAL) $(WHOLE) cold > build/qsa-cold.json
 	$(TRIAL) $(WHOLE) full --control build/qsa-cold.json > build/qsa-full.json
 	$(TRIAL) $(INDEXED) regions --control build/qsa-cold.json --whole build/qsa-full.json > build/qsa-regions.json
@@ -71,6 +79,9 @@ test-qsa-audit: | $(OUT)
 	$(TRIAL) $(PARTIAL) regions --partial --control build/qsa-cold.json --whole build/qsa-full.json > build/qsa-partial.json
 	$(TRIAL) $(PARTIAL) policy --partial --control build/qsa-cold.json --whole build/qsa-full.json > build/qsa-partial-policy.json
 	$(TRIAL) $(PARTIAL) regions --partial --cancel --control build/qsa-cold.json --whole build/qsa-full.json > build/qsa-partial-cancel.json
+ifeq ($(Q4_OVERLAP),1)
+	python3 -B ../tests/test_q4_overlap.py $(PARTIAL)
+endif
 
 .PHONY: test-direct-stage
 STAGE_CC := $(CC) -I.. -D_GNU_SOURCE -std=c11 -O2 -Wall -Wextra -Werror -DQ4_DIRECT

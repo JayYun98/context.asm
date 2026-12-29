@@ -164,3 +164,27 @@ for timings. See [paired host measurements](../benchmarks/qwen4/HOST.md).
 
 Run `make -C llm-asm -f regions.mk Q4_PROFILE=prefix Q4_QSA=1 Q4_PARTIAL=1 Q4_DIRECT=1 test-direct-stage test-qsa-audit`
 after the prefix setup and `make paged`.
+
+## Overlap checkpoint saves
+
+Add `Q4_OVERLAP=1` to the direct prefix build (suffix
+`-partial-direct-overlap`). This is an opt-in Linux experiment for the
+single-owner ABI loop. After capture, a worker saves the checkpoint at
+the original cut while the engine prefills the remaining prompt. The
+worker owns all store access until it exits. The engine waits for it
+before replying, so a new prompt cannot overwrite its inputs. No queued
+save outlives the response. Without a suffix or if the operating system
+refuses the worker, saving is synchronous.
+
+Use `Q4_SAVE_STATUS=1` to check admission, binding and persistence errors.
+A failed save can still yield a normal inference result. In the separate
+audit build, FD 4 kind 7 follows the save result. It reports the time
+in nanoseconds common to put and suffix prefill, or -1 for a synchronous
+save. See [measurements and commands](../benchmarks/qwen4/SAVES.md).
+
+After prefix setup run:
+
+```sh
+make paged
+make -C llm-asm -f regions.mk Q4_PROFILE=prefix Q4_QSA=1 Q4_PARTIAL=1 Q4_DIRECT=1 Q4_OVERLAP=1 test-qsa-audit
+```

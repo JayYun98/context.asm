@@ -68,6 +68,11 @@ def read_audit(path, results, times, *, paged=False, capture=False):
                 if ids or last != 4 or value not in (0, 1, 2):
                     raise AssertionError(("unexpected save result", record))
                 last, saved = kind, value
+            elif capture and kind == 7:
+                if ids or last != 5 or not -1 <= value <= calls["put_ns"]:
+                    raise AssertionError(("unexpected save overlap", record))
+                last = kind
+                times[req-1]["overlap_ns"] = value
             elif kind:
                 if (ids or kind >= len(phases) or value < 0 or phases[kind] in calls or
                         kind <= last):
