@@ -3,6 +3,17 @@ override Q4_PAGED := 1
 STREAM := $(if $(filter 1,$(Q4_STREAM)),-stream)
 DIRECT := $(if $(filter 1,$(Q4_DIRECT)),-direct)
 OVERLAP := $(if $(filter 1,$(Q4_OVERLAP)),-overlap)
+ifneq ($(origin Q4_OVERLAP_MIN),undefined)
+ifneq ($(Q4_OVERLAP),1)
+$(error Q4_OVERLAP_MIN requires Q4_OVERLAP=1)
+endif
+ifneq ($(shell python3 -c 'import re, sys; n = sys.argv[1]; \
+	print(re.fullmatch("[1-9][0-9]{0,9}", n) and int(n) <= 2147483647)' \
+	'$(subst ','"'"',$(value Q4_OVERLAP_MIN))'),True)
+$(error Q4_OVERLAP_MIN must be a decimal integer in 1..2147483647 without leading zeros)
+endif
+override OVERLAP := -overlap-min$(Q4_OVERLAP_MIN)
+endif
 AUDIT := $(if $(filter 1,$(Q4_AUDIT)),-audit)
 STAGING := $(STREAM)$(DIRECT)$(if $(DIRECT),$(AUDIT))
 REGION_MODE := $(if $(filter prefix,$(Q4_PROFILE)),-prefix)$(if $(filter 1,$(FIXTURE)),-fixture)
@@ -40,7 +51,7 @@ ifeq ($(Q4_OVERLAP),1)
 ifneq ($(Q4_DIRECT),1)
 $(error Q4_OVERLAP requires Q4_DIRECT=1)
 endif
-FLAGS += -DQ4_OVERLAP
+FLAGS += -DQ4_OVERLAP $(if $(Q4_OVERLAP_MIN),-DQ4_OVERLAP_MIN=$(Q4_OVERLAP_MIN))
 endif
 
 build/q4-adapter$(STAGING).o: q4_regions.c ../paged.h ../context.h | $(OUT)
@@ -65,11 +76,14 @@ INDEXED := build/regions-prefix-fixture-qsa-audit/mock
 PARTIAL := build/regions-prefix-fixture-qsa-partial$(DIRECT)$(OVERLAP)-audit/mock
 TRIAL := PYTHONPATH=../bindings/python python3 -B ../tests/qsa_switch.py --mock --audit
 
+ifdef Q4_OVERLAP_MIN
+test-qsa-audit: MAKEOVERRIDES := $(filter-out Q4_OVERLAP_MIN=% Q4_OVERLAP_MIN:=%,$(MAKEOVERRIDES))
+endif
 test-qsa-audit: | $(OUT)
 	$(CC) -I.. -std=c11 -O2 -Wall -Wextra -Werror -DQ4_STREAM ../tests/test_q4_region_plan.c -o build/test-q4-stream
 	build/test-q4-stream
 	$(MAKE) $(QSA_MOCK) $(WHOLE)
-	$(MAKE) -f regions.mk $(QSA_MOCK) Q4_PARTIAL=0 Q4_STREAM=0 Q4_DIRECT=0 Q4_OVERLAP=0 $(INDEXED)
+	env -u Q4_OVERLAP_MIN $(MAKE) -f regions.mk $(QSA_MOCK) Q4_PARTIAL=0 Q4_STREAM=0 Q4_DIRECT=0 Q4_OVERLAP=0 $(INDEXED)
 	$(TRIAL) $(WHOLE) cold > build/qsa-cold.json
 	$(TRIAL) $(WHOLE) full --control build/qsa-cold.json > build/qsa-full.json
 	$(TRIAL) $(INDEXED) regions --control build/qsa-cold.json --whole build/qsa-full.json > build/qsa-regions.json
@@ -80,7 +94,7 @@ test-qsa-audit: | $(OUT)
 	$(TRIAL) $(PARTIAL) policy --partial --control build/qsa-cold.json --whole build/qsa-full.json > build/qsa-partial-policy.json
 	$(TRIAL) $(PARTIAL) regions --partial --cancel --control build/qsa-cold.json --whole build/qsa-full.json > build/qsa-partial-cancel.json
 ifeq ($(Q4_OVERLAP),1)
-	python3 -B ../tests/test_q4_overlap.py $(PARTIAL)
+	python3 -B ../tests/test_q4_overlap.py $(PARTIAL) $(Q4_OVERLAP_MIN)
 endif
 
 .PHONY: test-direct-stage

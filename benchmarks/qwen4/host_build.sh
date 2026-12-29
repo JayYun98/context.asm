@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run in a fresh disposable source tree for ONE variant (see HOST.md).
 set -euo pipefail
-name=${1:?expected full, base, batch, direct, runs, fill or overlap}
+name=${1:?expected full, base, batch, direct, runs, prior, fill, overlap or minN}
 root=${2:?absolute output directory}
 here=$(cd "$(dirname "$0")" && pwd)
 [[ "$root" = /* && -d llm-asm/build/upstream-prefix && ! -e build &&
@@ -25,7 +25,8 @@ if [[ $name = full ]]; then
     exit 0
 fi
 case "$name" in
-    base|batch|direct|runs|fill|overlap) ;;
+    base|batch|direct|runs|prior|fill|overlap) ;;
+    min*) [[ $name =~ ^min[1-9][0-9]*$ ]] || exit 2 ;;
     *) exit 2 ;;
 esac
 extra=""
@@ -36,9 +37,13 @@ if [[ $name != base && $name != batch ]];then
   suffix="-direct"
   extra="-DQ4_DIRECT -DQ4_AUDIT"
 fi
-if [[ $name = overlap ]]; then
+if [[ $name = overlap || $name = min* ]]; then
   opts="$opts Q4_OVERLAP=1"
   suffix="$suffix-overlap"
+  if [[ $name = min* ]]; then
+    opts="$opts Q4_OVERLAP_MIN=${name#min}"
+    suffix="$suffix-$name"
+  fi
 fi
 cc=gcc
 if [[ $name = direct ]];then cc="gcc -DPC_STAGE_WINDOW=1";fi

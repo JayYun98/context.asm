@@ -41,7 +41,11 @@ A checked item has evidence at the stated boundary. A device fixture does not es
 - [x] [Host staging and page I/O](benchmarks/qwen4/HOST.md): profile writes, direct restore and bounded file reads on the indexed partial path. Keep direct staging opt-in.
 - [x] [Partial indexed capture](benchmarks/qwen4/PARTIAL.md): compare append traffic, restore readbacks, payloads and IDs to whole saves on a 4090, including three interleaved coding histories.
 
+- [x] [Frame reuse and suffix dispatch](benchmarks/qwen4/SUFFIX.md): check repeated eviction, ordered writes and synchronous fallback with simulated device transfers.
+
 ## Next decisions, in order
+
+- [ ] **Save crossover:** repeat the fixed-cut suffix sweep on a real GPU with the new store. Require held-out timings, cold token parity and reopened bytes before selecting a default.
 
 - [ ] **Admission and placement:** collect longer field traces with observed edits, displacement, cancellations and reload. Test whether admission changes reuse at fixed memory. Require lower total time without a p95 regression before changing defaults.
 - [ ] **GPU:** extend beyond 4K and repeat the paired timings. Measure kernel time and peak allocation separately from sampled device utilization. Compare deferred and selective saves on longer sessions.
