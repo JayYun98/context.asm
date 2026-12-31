@@ -139,7 +139,7 @@ class Calibration(unittest.TestCase):
         path.write_text(json.dumps(example))
         self.assertEqual(self.cli("--check-sessions", manifest).returncode, 2)
 
-    def recorded_run(self):
+    def recorded_run(self, shift_a=-10, shift_b=50):
         manifest = self.sessions()
         results = manifest.parent / "results.jsonl"
         engine = [Path(sys.executable), Path(__file__)]
@@ -153,7 +153,7 @@ class Calibration(unittest.TestCase):
             trial = repeats[sid, name]
             repeats[sid, name] += 1
             offset = {"t": 200, "a": 0, "b": 100}[sid]
-            shift = (-10 if sid == "a" else 50) if name == "fitted" else 0
+            shift = (shift_a if sid == "a" else shift_b) if name == "fitted" else 0
             workers = fixture("multi" if name in ("fixed", "fitted") else name, trial + offset)
             workers[0]["wall_us"] += shift
             for w in workers:
@@ -162,6 +162,10 @@ class Calibration(unittest.TestCase):
                     row["ids"] = [1000 + offset + n] * 16
                     row["ttft_us"] += shift + (5000 if n == 38 else 0)
                     row["generation_us"] = row["ttft_us"] + row["decode_us"]
+                    if name in ("fixed", "fitted"):
+                        cache = row["cache"]
+                        cache.update(ram_limit=64 << 20, storage_limit=384 << 20, device_limit=0,
+                                     ram_bytes=cache["storage_bytes"], device_bytes=0)
                     if name == "fitted":
                         price = 40000 if row["source"] == "file" else 10000
                         restore = price * (k // 32)
@@ -193,6 +197,41 @@ class Calibration(unittest.TestCase):
                          dict(min=-10, median=20, max=50))
         self.assertEqual(overall["off"]["delta"]["p95_us"], 110)
         self.assertEqual(overall["last-cut"]["delta"]["p95_us"], -50)
+        self.assertFalse(comparison["promotion"]["eligible"])
+
+    def test_promotion_requires_lower_total_and_no_pooled_p95_regression(self):
+        for shifts, reasons in [((-10, 0), []), ((0, 0), ["generation_not_lower"]),
+                                ((-10, 1), ["p95_regression"])]:
+            with self.subTest(shifts=shifts):
+                report, command = self.recorded_run(*shifts)
+                command[3].unlink()
+                decision = report["comparison"]["promotion"]
+                self.assertEqual(decision["pairs"], 10)
+                self.assertEqual(decision["eligible"], not reasons)
+                self.assertEqual(decision["reasons"], reasons)
+                self.assertEqual(decision["limits"]["ram_limit"], 64 << 20)
+                self.assertEqual(decision["reused_tokens_delta"], 0)
+
+    def test_promotion_checks_each_budget_after_reload_offline(self):
+        _, command = self.recorded_run(shift_b=0)
+        results = command[3]
+        raw = [json.loads(line) for line in results.read_text().splitlines()]
+        for name, key, value in [("fixed", "ram_limit", None), ("fitted", "ram_limit", 32 << 20),
+                                 ("fitted", "storage_limit", 64 << 20), ("fixed", "device_limit", False),
+                                 ("fitted", "ram_bytes", 65 << 20)]:
+            with self.subTest(name=name, key=key):
+                cache = raw[-1]["b"][name][-1]["rows"][-1]["cache"]
+                old = cache.pop(key)
+                if value is not None:
+                    cache[key] = value
+                results.write_text("".join(json.dumps(row)+"\n" for row in raw))
+                offline = self.cli(*command)
+                self.assertEqual(offline.returncode, 0, offline.stderr)
+                decision = json.loads(offline.stdout)["comparison"]["promotion"]
+                self.assertFalse(decision["eligible"])
+                self.assertEqual(decision["reasons"], ["unverified_memory"])
+                self.assertIsNone(decision["limits"])
+                cache[key] = old
 
     def test_reject_mixed_or_incomplete_sessions(self):
         _, command = self.recorded_run()
@@ -234,6 +273,7 @@ class Calibration(unittest.TestCase):
         calibration = dict(costs_ns=c.STATIC, window=[1, 497], training_controls=[])
         flags = c.profiles(c.STATIC | {"write": 2}, 1, 0)
         result = c.report(spec, trials, flags, calibration)
+        self.assertNotIn("promotion", result)
         fitted = result["metrics"]["fitted"]
         self.assertEqual(fitted["completed"], 45)
         self.assertEqual(fitted["p95_us"], 3110)
