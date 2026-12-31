@@ -372,6 +372,31 @@ def paired(runs, baseline):
     return metrics
 
 
+def fixed_limits(trials):
+    caches = (row["cache"] for trial in trials for session in trial.values()
+              for name in ("fixed", "fitted") for worker in session[name] for row in worker["rows"])
+    limits = None
+    for cache in caches:
+        current = {key: cache.get(key) for key in ("ram_limit", "storage_limit", "device_limit")}
+        ram, storage = cache.get("ram_bytes"), cache["storage_bytes"]
+        device = cache.get("device_bytes")
+        try:
+            natural(*current.values(), ram, storage, device)
+        except ValueError:
+            return None
+        if limits is not None and current != limits:
+            return None
+        if (not current["ram_limit"] or not current["storage_limit"] or
+                current["ram_limit"] % PAGE or current["storage_limit"] % PAGE or
+                current["device_limit"] or device):
+            return None
+        if (ram % PAGE or ram > current["ram_limit"] or
+                ram > storage or storage > current["storage_limit"]):
+            return None
+        limits = current
+    return limits
+
+
 def session_report(sessions, train, trials, flags, calibration, baseline):
     if set(train) != set(sessions["train"]) or any(set(t) != set(sessions["eval"]) for t in trials):
         raise ValueError("incomplete or unexpected sessions")
@@ -383,7 +408,20 @@ def session_report(sessions, train, trials, flags, calibration, baseline):
         _, runs = checked_trials(spec, [t[sid] for t in trials], flags, calibration, seen, excluded)
         by_session[sid] = paired(runs, baseline)
         pooled.extend(runs)
-    return dict(by_session=by_session, overall=paired(pooled, baseline))
+    overall = paired(pooled, baseline)
+    fitted, fixed = overall["fitted"], overall["fixed"]
+    limits = fixed_limits(trials)
+    reasons = []
+    if limits is None:
+        reasons.append("unverified_memory")
+    if fitted["generation_us"] >= fixed["generation_us"]:
+        reasons.append("generation_not_lower")
+    if fitted["p95_us"] > fixed["p95_us"]:
+        reasons.append("p95_regression")
+    promotion = dict(candidate="fitted", baseline="fixed", pairs=len(pooled), limits=limits,
+                     reused_tokens_delta=fitted["reused_tokens"] - fixed["reused_tokens"],
+                     eligible=not reasons, reasons=reasons)
+    return dict(by_session=by_session, overall=overall, promotion=promotion)
 
 
 def evaluate(args, calibration):

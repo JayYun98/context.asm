@@ -59,7 +59,26 @@ fn main() -> std::io::Result<()> {
 
 ## Use the C ABI
 
-Call `cc_create_paged` with `cc_options` and a domain. The cache copies both. The extension ABI is `cc_paged_abi_version() == 1`. Use `cc_destroy` on every exit. [The disk test](../tests/test_paged_disk.c) is a standalone C consumer.
+Call `cc_create_paged` with `cc_options` and a domain. The cache copies both. Use `cc_destroy` on every exit. See the [disk test](../tests/test_paged_disk.c) for a complete example.
+
+`libcontext-paged.so.1` exports the [base ABI](cache.md#abi-1) and the
+page store extension. Both `cc_abi_version()` and `cc_paged_abi_version()`
+return 1. New functions can appear within ABI 1. Removing a function or
+changing its contract or a public struct layout requires a new ABI version
+and SONAME.
+
+The [C consumer](../tests/test_paged_abi.c) checks struct sizes, alignment,
+field widths and offsets at compile time. It writes two keys in one generation,
+reopens the catalog without retained RAM and checks both payloads. The
+[ELF check](../tests/test_paged_format.py) verifies the SONAME and required
+v1 symbols even if a declaration disappears from the headers.
+
+```sh
+make paged
+cc -std=c11 -O2 -Wall -Wextra -Werror -I. tests/test_paged_abi.c -Lbuild -lcontext-paged -o build/test-paged-abi
+LD_LIBRARY_PATH=build build/test-paged-abi
+PYTHONPATH=bindings/python python3 -B tests/test_paged_format.py -v
+```
 
 | Call | Contract |
 |---|---|
@@ -169,6 +188,14 @@ raises `OSError` for either kind of I/O error. Successful groups before
 a later failure remain committed.
 
 ## Place pages across tiers
+
+The arena uses file offsets as addresses, so its virtual size can be much
+larger than retained RAM. When effective disk capacity exceeds RAM, only
+this mapping uses Linux `MAP_NORESERVE`. This avoids reserving swap for
+cold extents under heuristic overcommit. Strict overcommit can still refuse
+the allocation. Allow address space for the full mapping and physical memory
+for touched pages, metadata, staging, and the engine. The RAM limit is a
+retention limit, not a process memory cap or an allocation guarantee.
 
 The file owns committed pages. RAM caches a subset. An optional device mirrors hot pages. A write creates a checkpoint. It does not track later changes in an engine's live tensors. Call `cc_capture` or `cc_fork` again to publish new state.
 

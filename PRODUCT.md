@@ -108,6 +108,9 @@ time](benchmarks/ordinary-kv/COPY.md) and [restart time](benchmarks/ordinary-kv/
 in a Linux guest. Those figures exclude model execution. They cannot predict
 the time to the first token or establish equivalent durability.
 
+The [v1 release checklist](V1.md) separates the local compatibility contract from
+the evidence needed to extend this result to other workloads.
+
 ## What would prove the thesis?
 
 Compare cold, native-only, RAM, file and combined paths under the same GPU budget.

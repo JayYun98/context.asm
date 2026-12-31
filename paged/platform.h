@@ -17,9 +17,13 @@ static inline long os(long number, long a, long b, long c, long d, long e, long 
     return number;
 }
 
-static inline void *reserve(size_t n) {
-    long p = os(__NR_mmap, 0, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+static inline void *reserve_mapping(size_t n, int flags) {
+    long p = os(__NR_mmap, 0, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | flags, -1, 0);
     return p < 0 ? NULL : (void *)p;
+}
+
+static inline void *reserve(size_t n) {
+    return reserve_mapping(n, 0);
 }
 
 static inline void release(void *p, size_t n) {

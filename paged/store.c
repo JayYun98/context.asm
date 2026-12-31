@@ -1048,7 +1048,10 @@ PUBLIC cc_cache *cc_create_paged(const cc_options *opts, const uint8_t domain[32
         }
     }
     s->pages = reserve(arena_pages(s) * sizeof(Page));
-    s->arena = reserve(arena_pages(s) * opts->page_bytes);
+    /* File offsets index this sparse mapping even for nonresident pages.
+       Avoid charging the whole disk tier against host commit on Linux. */
+    s->arena = reserve_mapping(arena_pages(s) * opts->page_bytes,
+                               disk > budget ? MAP_NORESERVE : 0);
     s->index = reserve(s->buckets * sizeof(Page *));
     cc_cache *c = NULL;
     if (s->entries && s->pages && s->arena && s->index)

@@ -33,12 +33,13 @@ The archive contains the committed tree. It omits Git history, uncommitted edits
 
 ## Choose a check
 
-Run these from the repository root. Neither command needs a model, a GPU or network access.
+Run these from the repository root. None of these commands needs a model, a GPU or network access.
 
 | Command | Requirements | Coverage |
 |---|---|---|
 | `make check` | Git with [the archived revision](benchmarks/README.md#verify-the-recorded-runs), Make and Python 3.9+ | Repository layout, documentation links, stored CPU and GPU runs, token comparisons |
 | `make check-native` | Linux x86-64, Make, NASM, a C compiler, binutils and Python 3.9+ | Core, C ABI, page store, Python bindings and CLI. Works from a source archive. |
+| `make check-v1` | Same Linux tools, GNU coreutils and cc on the system path | Includes check-native plus a relocated install, ABI consumers, migration, corruption checks and offline policy tests. Pair with `make check` in a Git checkout. See the [release checklist](V1.md). |
 
 For a focused change, choose a smaller check below. For instance, `make test-session-report` checks the [restart results](benchmarks/sessions/REPORT.md).
 

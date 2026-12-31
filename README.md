@@ -6,7 +6,7 @@
 
 Your engine defines the state. context.asm manages where it lives.
 
-[Product design](PRODUCT.md) · [Roadmap](TODO.md) · Linux x86-64 · [C ABI v1](context.h) · [Quick start](docs/inside/checkpoints.md#try-it-without-a-model) · [Examples](examples/README.md) · [Documentation](docs/README.md) · [Benchmarks](benchmarks/README.md)
+[Product design](PRODUCT.md) · [v1 checklist](V1.md) · [Roadmap](TODO.md) · Linux x86-64 · [C ABI v1](context.h) · [Quick start](docs/inside/checkpoints.md#try-it-without-a-model) · [Examples](examples/README.md) · [Documentation](docs/README.md) · [Benchmarks](benchmarks/README.md)
 
 </div>
 

@@ -38,6 +38,67 @@ class Generations(unittest.TestCase):
         self.s.save("work", state(b"y"), replace=True)
         self.assertEqual(self.s.read("work"), state(b"y"))
 
+    def test_missing_files_never_initialize_another_store(self):
+        for path in (self.s.index, self.s.data / "ctx.index", self.s.data / "ctx.pages"):
+            with self.subTest(path=path):
+                backup = path.rename(path.with_suffix(".backup"))
+                with self.assertRaisesRegex(ValueError, "missing"):
+                    Sessions(self.s.root).save("other", state(b"d"))
+                with self.assertRaisesRegex(ValueError, "missing"):
+                    self.s.verify()
+                self.assertFalse(path.exists())
+                backup.rename(path)
+                self.assertEqual(self.s.read("work"), state(b"b"))
+
+    def test_incomplete_backup_cannot_replace_visible_heads(self):
+        index = self.s.data / "ctx.index"
+        before = index.read_bytes()
+        self.s.save("new", state(b"y"))
+        after = index.read_bytes()
+        index.write_bytes(before)
+        with self.assertRaisesRegex(ValueError, "missing"):
+            self.s.save("work", state(b"z"), replace=True)
+        self.assertEqual(index.read_bytes(), before)
+        index.write_bytes(after)
+        self.assertEqual(self.s.read("new"), state(b"y"))
+
+    def test_initial_publication_interrupted(self):
+        store = Sessions(self.s.root / "new")
+        publish = store._publish
+
+        def interrupt(heads):
+            if heads:
+                raise OSError("interrupted")
+            publish(heads)
+
+        store._publish = interrupt
+        with self.assertRaises(OSError):
+            store.save("one", state(b"y"))
+        reopened = Sessions(store.root)
+        self.assertEqual(reopened.verify()["unreferenced"], 1)
+        reopened.save("one", state(b"x"))
+        self.assertEqual(reopened.read("one"), state(b"x"))
+
+    def test_verify_generations_and_aliases(self):
+        self.s.snapshot("work", "tag")
+        self.s.branch("tag", "child")
+        self.s.save("work", state(b"y"), replace=True)
+        self.assertEqual(self.s.verify(), dict(verified=True, heads=3, generations=2,
+                                              snapshots=1, unreferenced=0))
+        self.s.rollback("work", "tag")
+        self.assertEqual(self.s.verify()["unreferenced"], 1)
+        heads = self.s.list()
+        heads["child"]["tokens"] = 1
+        self.s._publish(heads)
+        with self.assertRaisesRegex(ValueError, "disagrees"):
+            self.s.verify()
+
+    def test_verify_corrupt_payload(self):
+        with (self.s.data / "ctx.pages").open("r+b") as f:
+            f.write(b"!")
+        with self.assertRaises((ValueError, OSError)):
+            self.s.verify()
+
     def test_shared_generation(self):
         self.s.snapshot("work", "tag")
         self.s.branch("tag", "child")

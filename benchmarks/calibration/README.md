@@ -141,9 +141,34 @@ trials, including late work. Wall includes reloads. The nearest-rank
 baseline for each of these three metrics. `paired_delta` gives the median
 and range of differences computed within each session and trial.
 
+### Read the placement and admission decision
+
+Only `--sessions` reports `comparison.promotion`. The same command checks
+saved JSONL without `--run`. Each held-out session and trial contributes
+one pair to `pairs`. The candidate is always `fitted` and the baseline is
+always `fixed`. The report sets `eligible` to true only if all three checks pass:
+
+| Check | Reason if it fails |
+|---|---|
+| Summed `generation_us` drops strictly, including discarded work. | `generation_not_lower` |
+| Pooled delivered TTFT `p95_us` stays equal or drops. | `p95_regression` |
+| Both policies use the same cache budget throughout the split. | `unverified_memory` |
+
+Read the timing differences in `comparison.overall.fitted.delta`. Worker
+wall time and the median of paired differences are diagnostics. Check
+`reused_tokens_delta` in the decision for the change in total reuse
+(fitted minus fixed). A gain in reuse cannot offset a p95 regression.
+
+The verified flags give both policies three slots. Each cache row must
+report the same positive RAM and storage limits in whole pages, with no
+device memory. Usage can differ within those limits. `limits` reports the
+effective byte limits from the driver, which cover cache pages only.
+Missing or inconsistent budget evidence leaves `limits` null and blocks
+promotion. Invalid pairs, controls or provenance still abort the report.
+
 Check the recorded edits, cancellations, reloads and observed evictions
 before drawing conclusions. A split cannot prove that sessions are unrelated.
-Require lower total time without a p95 regression before changing defaults.
+The decision applies to this split only. It never changes runtime defaults.
 
 ## Prepare public coding agent histories
 

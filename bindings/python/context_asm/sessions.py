@@ -65,6 +65,10 @@ def _write(path, data):
         Path(tmp).unlink(missing_ok=True)
 
 
+def _tokens(meta):
+    return meta["tokens"] if "tokens" in meta else len(meta.get("generated", []))
+
+
 @dataclass(frozen=True)
 class Checkpoint:
     state: bytes
@@ -74,7 +78,10 @@ class Checkpoint:
         info = _json(self.meta)
         if (not isinstance(self.state, bytes) or not self.state or len(info) > MAX_META
                 or not isinstance(self.meta, dict) or self.meta.get("kind") not in ("decode", "slot")
-                or not re.fullmatch(r"[a-f0-9]{64}", str(self.meta.get("profile", "")))):
+                or not isinstance(self.meta.get("profile"), str)
+                or not re.fullmatch(r"[a-f0-9]{64}", self.meta["profile"])
+                or ("tokens" not in self.meta and not isinstance(self.meta.get("generated", []), list))
+                or type(_tokens(self.meta)) is not int or _tokens(self.meta) < 0):
             raise ValueError("invalid engine state or profile")
         if len(info) + len(self.state) + _TRAILER.size > LIMIT - 84:
             raise ValueError("session exceeds native record limit")
@@ -122,17 +129,26 @@ class Sessions:
         try:
             raw = self.index.read_bytes()
         except FileNotFoundError:
+            if self.data.exists():
+                raise ValueError("missing session index; restore heads.json and pages together") from None
             return {}
         doc = json.loads(raw)
         heads = doc.get("heads") if isinstance(doc, dict) else None
         if (not isinstance(heads, dict) or len(heads) > MAX_NAMES
                 or doc.get("sha256") != digest(_json(heads))):
             raise ValueError("damaged session index")
+        if heads and not all((self.data / f).is_file() for f in ("ctx.index", "ctx.pages")):
+            raise ValueError("missing session catalog or pages; restore heads.json and pages together")
         for name, ref in heads.items():
             _name(name)
             if (not isinstance(ref, dict) or type(ref.get("key")) is not int
                     or not 1 <= ref["key"] <= MAX_NAMES + 1
-                    or not re.fullmatch(r"[a-f0-9]{64}", str(ref.get("sha256", "")))):
+                    or type(ref.get("snapshot")) is not bool
+                    or ref.get("kind") not in ("slot", "decode")
+                    or type(ref.get("tokens")) is not int or ref["tokens"] < 0
+                    or type(ref.get("bytes")) is not int or not 0 < ref["bytes"] <= LIMIT
+                    or any(not isinstance(ref.get(k), str) or not re.fullmatch(r"[a-f0-9]{64}", ref[k])
+                           for k in ("profile", "sha256"))):
                 raise ValueError("invalid session reference")
         return heads
 
@@ -188,7 +204,8 @@ class Sessions:
         self._marker(name, "stop").touch(mode=0o600)
 
     def list(self):
-        heads = self._read()
+        with _locked(self.lock, fcntl.LOCK_SH):
+            heads = self._read()
         for file in self.root.glob("*.live"):
             name = file.stem
             if not self.running(name):
@@ -217,10 +234,43 @@ class Sessions:
             raise ValueError("session data missing or damaged")
         return hit.payload if packed else logical
 
+    @contextmanager
+    def _catalog(self):
+        with Cache.inspect(self.data) as db:
+            if db.domain != _DOMAIN:
+                raise ValueError("wrong session domain")
+            yield db
+
+    def verify(self):
+        """Check published generations once each, without restoring an engine."""
+        with _locked(self.lock, fcntl.LOCK_SH):
+            if not self.index.is_file():
+                raise ValueError("missing session index")
+            heads = self._read()
+            checked = {}
+            total = 0
+            if heads or (self.data / "ctx.index").exists():
+                with self._catalog() as db:
+                    total = db.metrics()["checkpoints"]
+                    for ref in heads.values():
+                        key = ref["key"]
+                        if key not in checked:
+                            blob = self._blob(db, ref)
+                            meta = Checkpoint.unpack(blob).meta
+                            checked[key] = (ref["sha256"], len(blob), meta["kind"],
+                                            meta["profile"], _tokens(meta))
+                            del blob, meta
+                        if checked[key] != (ref["sha256"], ref["bytes"], ref["kind"],
+                                            ref["profile"], ref["tokens"]):
+                            raise ValueError("session reference disagrees with checkpoint")
+            return {"verified": True, "heads": len(heads), "generations": len(checked),
+                    "snapshots": sum(r["snapshot"] for r in heads.values()),
+                    "unreferenced": total - len(checked)}
+
     def read(self, name):
         with _locked(self.lock, fcntl.LOCK_SH):
             ref = self._get(self._read(), name)
-            with Cache.inspect(self.data) as db:
+            with self._catalog() as db:
                 return Checkpoint.unpack(self._blob(db, ref))
 
     def _save(self, name, item, *, replace=False, base=None):
@@ -239,7 +289,12 @@ class Sessions:
             parent = self._get(heads, base) if base else prev
             used = {ref["key"] for ref in heads.values()}
             key = next(k for k in range(1, MAX_NAMES + 2) if k not in used)
+            # Make an interrupted first publication distinguishable from a lost index.
+            if not self.index.exists():
+                self._publish({})
             with Cache(_DOMAIN, self.data, _OPTIONS) as db:
+                if used and not all(db.key_sizes([k] for k in used)):
+                    raise ValueError("session generation missing")
                 if parent:
                     old = self._blob(db, parent, packed=True)
                     stored = alignment.pack(old, blob, PAGE, LIMIT - 84)
@@ -256,7 +311,7 @@ class Sessions:
                     raise RuntimeError("unexpected native eviction")
             ref = {"key": key, "sha256": digest(blob), "snapshot": False,
                    "kind": item.meta["kind"], "profile": item.meta["profile"],
-                   "tokens": item.meta.get("tokens", len(item.meta.get("generated", []))),
+                   "tokens": _tokens(item.meta),
                    "bytes": len(blob),
                    "updated_ns": time.time_ns()}
             heads[name] = ref
@@ -279,7 +334,7 @@ class Sessions:
                     raise ValueError("rollback needs a compatible snapshot and a writable session")
             elif target in heads or len(heads) >= MAX_NAMES:
                 raise ValueError("name already exists or session store full")
-            with Cache.inspect(self.data) as db:
+            with self._catalog() as db:
                 self._blob(db, origin)
             heads[target] = {**origin, "snapshot": snapshot, "updated_ns": time.time_ns()}
             self._publish(heads)
@@ -326,7 +381,7 @@ class Sessions:
     def diff(self, source, target):
         with _locked(self.lock, fcntl.LOCK_SH):
             heads = self._read()
-            with Cache.inspect(self.data) as db:
+            with self._catalog() as db:
                 a, b = [self._blob(db, self._get(heads, n)) for n in (source, target)]
         offsets = [i for i in range(0, max(len(a), len(b)), PAGE)
                    if a[i:i + PAGE] != b[i:i + PAGE]]
