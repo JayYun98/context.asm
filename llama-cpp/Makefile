@@ -30,15 +30,16 @@ $(OUT): Makefile main.cpp engine.cpp boundary.cpp session.cpp session.hpp checkp
 
 # Package a previously built driver with the exact libraries in ENGINE_HASH.
 # Never overwrite a runtime that another process may still be using.
-runtime: $(OUT) $(LLAMA_SRC)/LICENSE run-container $(addsuffix .1,$(LIBS))
+runtime: $(OUT) ../LICENSE $(LLAMA_SRC)/LICENSE run-container $(addsuffix .1,$(LIBS))
 	$(MAKE) -C .. build/libcontext-paged.so.1
 	mkdir "$(RUNTIME)"
 	install -m 755 $(OUT) $(addsuffix .1,$(LIBS)) ../build/libcontext-paged.so.1 run-container "$(RUNTIME)/"
+	install -m 644 ../LICENSE "$(RUNTIME)/LICENSE"
 	install -m 644 "$(LLAMA_SRC)/LICENSE" "$(RUNTIME)/LICENSE.llama"
 	install -d "$(RUNTIME)/tools" "$(RUNTIME)/bindings/python/context_asm"
 	install -m 644 ../tools/ctx ../tools/ctx_*.py "$(RUNTIME)/tools/"
 	install -m 644 ../bindings/python/context_asm/*.py "$(RUNTIME)/bindings/python/context_asm/"
-	cd "$(RUNTIME)" && sha256sum ctx-llama lib*.so.1 tools/* bindings/python/context_asm/*.py > SHA256SUMS
+	cd "$(RUNTIME)" && sha256sum ctx-llama lib*.so.1 LICENSE LICENSE.llama tools/* bindings/python/context_asm/*.py > SHA256SUMS
 
 test: all
 	test -f "$(MODEL)"

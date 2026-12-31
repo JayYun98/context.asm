@@ -153,4 +153,9 @@ The native core stores engine-defined checkpoints without a daemon or external r
 | Apple Metal test | Check page transfers through a private GPU buffer. |
 | UEFI storage | Recover a checkpoint after a QEMU cold boot. |
 
+## License
+
+Original context.asm code is licensed under the [Apache License 2.0](LICENSE).
+Third-party components retain their [upstream licenses](docs/README.md#source-notices).
+
 [How it works](docs/README.md#how-it-works) · [API reference](docs/cache.md) · [Contributing](CONTRIBUTING.md) · [Issues](https://github.com/JayYun98/context.asm/issues) · [Source notices](docs/README.md#source-notices)

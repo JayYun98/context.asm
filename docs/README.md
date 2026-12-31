@@ -73,8 +73,8 @@ These projects use different interfaces. The [peer protocol](cache.md#peer-trans
 
 ## Source notices
 
-There is currently no project-wide license for context.asm.
+Original context.asm code is licensed under the [Apache License 2.0](../LICENSE) (`Apache-2.0`). Native installs include the text at `$PREFIX/share/licenses/context-asm/LICENSE`. Third-party code retains its own terms.
 
-The repository includes separate upstream notices for [llm.asm](../llm-asm/LICENSE.upstream) and [Strata](../experimental/qwen4/LICENSE.upstream). The [llama.cpp package](../llama-cpp/Makefile) copies the engine license into the runtime. The [DeepSeek build](../experimental/deepseek/README.md#build-and-run) retains the Project Maya license. The repository does not include model weights.
+The repository includes separate upstream notices for [llm.asm](../llm-asm/LICENSE.upstream) and [Strata](../experimental/qwen4/LICENSE.upstream). The [llama.cpp package](../llama-cpp/Makefile) ships the project license as `LICENSE` and the engine license as `LICENSE.llama` in the runtime. The [DeepSeek build](../experimental/deepseek/README.md#build-and-run) retains the Project Maya license. The repository does not include model weights.
 
 [Project overview](../README.md) · [Tests and contributions](../CONTRIBUTING.md)
