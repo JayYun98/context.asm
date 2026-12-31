@@ -19,6 +19,8 @@ class Install(unittest.TestCase):
             subprocess.run(["make", "-s", "install", "install-tools", "PREFIX=/opt/ctx",
                             f"DESTDIR={root}"], env=env, check=True)
             (root / "opt/ctx").rename(prefix)
+            self.assertEqual((prefix / "share/licenses/context-asm/LICENSE").read_bytes(),
+                             Path("LICENSE").read_bytes())
             (root / "build").mkdir()
             for name, lib in [("abi", "context"), ("test_paged_abi", "context-paged")]:
                 shutil.copyfile(f"tests/{name}.c", root / "consumer.c")

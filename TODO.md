@@ -11,6 +11,7 @@ See [V1.md](V1.md) for the release scope, commands and outstanding decisions.
 - [x] Exercise both installed ABIs and migrate a pre-v1 fixture through a relocated CLI.
 - [x] Refuse to initialize over missing session metadata. Audit each published generation with `ctx verify-sessions`.
 - [x] Check the paired promotion rule on held-out data. The rule does not select a new default.
+- [x] License original code under [Apache-2.0](LICENSE) and keep [upstream notices](docs/README.md#source-notices) separate.
 
 ## First integration on develop
 
@@ -55,4 +56,4 @@ See [V1.md](V1.md) for the release scope, commands and outstanding decisions.
 - [ ] **GPU:** extend beyond 4K and repeat the paired timings. Measure kernel time and peak allocation separately from sampled device utilization. Compare deferred and selective saves on longer sessions.
 - [ ] **Hybrid scope:** validate immutable history on additional kernels before extending partial capture. Keep sampled and MTP requests cold until separate state and continuation checks pass.
 - [ ] **Storage:** compare matched durability and integrity settings on native x86-64 with a common NVMe. Separate OS cache hits from verified physical reads. Revisit peak RSS and multi-cut work on long appends.
-- [ ] **Distribution:** decide project licensing with the maintainer. Keep upstream notices and optional build requirements visible.
+- [ ] **Distribution:** validate the release archive on native Linux x86-64 and record checksums and build requirements.

@@ -161,14 +161,19 @@ test-paged: paged test-tiering
 build/test-paged-ring: tests/test_paged_async.c build/libcontext-paged.a
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -DREQUIRE_RING -static -I. $^ -o $@
 
-install: build/libcontext.a build/libcontext.so
+.PHONY: install-license
+install-license: LICENSE
+	install -d "$(DESTDIR)$(PREFIX)/share/licenses/context-asm"
+	install -m 644 LICENSE "$(DESTDIR)$(PREFIX)/share/licenses/context-asm/LICENSE"
+
+install: build/libcontext.a build/libcontext.so install-license
 	install -Dm644 context.h "$(DESTDIR)$(INCLUDEDIR)/context.h"
 	install -Dm644 build/libcontext.a "$(DESTDIR)$(LIBDIR)/libcontext.a"
 	install -Dm755 build/libcontext.so.1 "$(DESTDIR)$(LIBDIR)/libcontext.so.1"
 	ln -sfn libcontext.so.1 "$(DESTDIR)$(LIBDIR)/libcontext.so"
 
 .PHONY: install-paged install-tools
-install-paged: paged
+install-paged: paged install-license
 	install -Dm644 -t "$(DESTDIR)$(INCLUDEDIR)" context.h paged.h
 	install -Dm644 paged/cuda.h "$(DESTDIR)$(INCLUDEDIR)/paged/cuda.h"
 	install -Dm644 build/libcontext-paged.a "$(DESTDIR)$(LIBDIR)/libcontext-paged.a"
