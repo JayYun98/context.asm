@@ -176,6 +176,15 @@ before replying, so a new prompt cannot overwrite its inputs. No queued
 save outlives the response. Without a suffix or if the operating system
 refuses the worker, saving is synchronous.
 
+Set `Q4_OVERLAP_MIN=N` with `Q4_OVERLAP=1` to dispatch only when
+at least N prompt tokens remain after the checkpoint cut. For example,
+`Q4_OVERLAP_MIN=32` selects serial saves for 0–31 tokens and a worker
+from 32 onwards (output suffix `-overlap-min32`). This is a build-time
+threshold and a per-request decision. It does not skip a save or change
+the publication fence. Omit the minimum to keep the original one-token
+rule. Calibration is offline: see the [suffix sweep](../benchmarks/qwen4/SUFFIX.md)
+before choosing a value for your host.
+
 Use `Q4_SAVE_STATUS=1` to check admission, binding and persistence errors.
 A failed save can still yield a normal inference result. In the separate
 audit build, FD 4 kind 7 follows the save result. It reports the time

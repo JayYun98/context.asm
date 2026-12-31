@@ -86,6 +86,13 @@ _start:
     cmp al,'q'
     sete [q4_has_indexer]
 %ifdef Q4_QSA
+    ; Same host-only cut and suffix range as the real suffix sweep.
+    cmp al,'L'
+    jne .short_cut
+    mov byte [q4_enabled],2
+    mov qword [prefill_limit],512
+    jmp .index
+.short_cut:
 %ifndef Q4_AUDIT
     cmp al,'M'
     jne .not_index_mtp
@@ -100,8 +107,8 @@ _start:
     cmp al,'U'
     jne .index_done
     mov qword [prefill_limit],2
-.index:
 %endif
+.index:
     mov byte [q4_has_indexer],1
     mov qword [layers+IDX_KK],1
 .index_done:

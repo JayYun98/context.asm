@@ -18,6 +18,13 @@ extern cc_create, cc_match, cc_put
 %ifndef Q4_DIRECT
 %error Q4_OVERLAP requires Q4_DIRECT
 %endif
+%ifndef Q4_OVERLAP_MIN
+%define Q4_OVERLAP_MIN 1
+%elif Q4_OVERLAP_MIN < 1 || Q4_OVERLAP_MIN > 0x7fffffff
+%error Q4_OVERLAP_MIN outside signed immediate bounds
+%endif
+%elifdef Q4_OVERLAP_MIN
+%error Q4_OVERLAP_MIN requires Q4_OVERLAP
 %endif
 %ifdef Q4_REGIONS
 %ifndef Q4_PAGED
@@ -847,9 +854,10 @@ q4_prefill:
 %ifdef Q4_OVERLAP
     ; clone inherits R8 (bytes) and R9 (capture mode). No CLONE_SETTLS.
     mov r9d,r10d
-    mov rax,[q4_target]
-    cmp rax,[abi_prompt_toks]
-    je .serial
+    mov rax,[abi_prompt_toks]
+    sub rax,[q4_target]
+    cmp rax,Q4_OVERLAP_MIN
+    jl .serial
     mov eax,56                       ; clone: VM | FS | FILES | SIGHAND | THREAD
     mov edi,0x10f00 | 0x100000 | 0x200000 ; PARENT_SETTID | CHILD_CLEARTID
     mov esi,q4_stack_top
