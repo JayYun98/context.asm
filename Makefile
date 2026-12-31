@@ -74,6 +74,16 @@ check: check-repo test-report
 
 check-native: test test-abi test-paged test-python test-index
 
+.PHONY: check-v1 test-installed test-calibration
+check-v1: check-native test-installed test-calibration
+
+test-calibration:
+	python3 -B benchmarks/calibration/test_calibrate.py -v
+	python3 -B benchmarks/calibration/test_agent_replay.py -v
+
+test-installed: build/libcontext.a build/libcontext.so paged
+	python3 -B tests/test_install.py
+
 .PHONY: test-index test-connectors test-gpu-resume
 test-index: paged
 	$(MAKE) -s -C rdma test test-shared
@@ -124,6 +134,8 @@ test-cuda: paged
 	build/test-tiering-cuda
 
 test-paged: paged test-tiering
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -I. tests/test_paged_abi.c -Lbuild -lcontext-paged -o build/test-paged-abi
+	LD_LIBRARY_PATH=build build/test-paged-abi
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -I. tests/test_paged.c -Lbuild -lcontext-paged -o build/test-paged
 	LD_LIBRARY_PATH=build build/test-paged
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -I. tests/test_paged_disk.c build/libcontext-paged.a -o build/test-paged-disk

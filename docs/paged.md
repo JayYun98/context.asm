@@ -189,6 +189,14 @@ a later failure remain committed.
 
 ## Place pages across tiers
 
+The arena uses file offsets as addresses, so its virtual size can be much
+larger than retained RAM. When effective disk capacity exceeds RAM, only
+this mapping uses Linux `MAP_NORESERVE`. This avoids reserving swap for
+cold extents under heuristic overcommit. Strict overcommit can still refuse
+the allocation. Allow address space for the full mapping and physical memory
+for touched pages, metadata, staging, and the engine. The RAM limit is a
+retention limit, not a process memory cap or an allocation guarantee.
+
 The file owns committed pages. RAM caches a subset. An optional device mirrors hot pages. A write creates a checkpoint. It does not track later changes in an engine's live tensors. Call `cc_capture` or `cc_fork` again to publish new state.
 
 Register `cc_device` with `cc_set_device`. The engine owns a contiguous buffer, a byte capacity and two callbacks. Return zero from a callback only after the copy finishes. Do not call the cache from a callback. Detach with `cc_set_device(c, NULL)` before freeing the buffer. See the [Apple Metal test](../tests/metal/README.md) for a real device example and [the C test](../tests/test_paged_device.c) for failure handling.

@@ -20,6 +20,25 @@ The second command produces **75 new IDs**. Standard output is one JSON object p
 
 The saved sequence stops **one ID behind** the visible text. The last emitted ID is pending. Both continuous and resumed decoding consume that ID once to compute the next logits. The checkpoint holds the engine state, prompt and generated IDs, sampling settings and the random generator state. The worker replays generated IDs through the grammar and repetition samplers without evaluating those IDs in the model again. This path has one sequence and no speculative draft.
 
+## Check a store before recovery
+
+Run `ctx verify-sessions --store DIR` or `Sessions(directory).verify()` with a
+private local store. No model is needed. A shared catalog lock holds publication
+until the scan finishes. The scan checks the head checksum, domain, page data,
+logical digest, envelope and reference metadata. Aliases share a single read.
+The JSON result counts names (`heads`), `snapshots`, distinct published
+`generations` and `unreferenced` native records. Unreferenced data is not
+verified and does not imply corruption. The scan cannot certify token parity.
+
+A new store publishes an empty index before writing its first generation.
+An interruption at that point is retryable. If the page directory exists
+but the index is missing (including an older interrupted first save), or
+published heads lack their catalog or data file, writes stop. Do not remove
+more files to reset the store. Stop writers, preserve the directory and
+restore `heads.json` and `pages/` from the same offline backup into a
+separate private directory. Verify it before resuming. For a clean start
+choose a new directory. A missing or damaged store returns a nonzero exit.
+
 ## Work with branches
 
 ```sh

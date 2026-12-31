@@ -53,6 +53,7 @@ def add(commands):
         ("delete", "forget the named head, preserving other branches"),
     ]:
         command(cmd, label).add_argument("name")
+    command("verify-sessions", "check published sessions and snapshots without loading a model")
     command("list", "list saved and active sessions")
     monitor = command("sessions", "watch sessions; select, snapshot or suspend a session")
     monitor.add_argument("--once", action="store_true")
@@ -104,9 +105,13 @@ def run_decode(opts, store):
 
 
 def dispatch(opts):
-    store = Sessions(opts.store)
     cmd = opts.command
-    if cmd in ("run", "resume"):
+    if cmd == "verify-sessions" and not opts.store.is_dir():
+        raise ValueError("session store not found")
+    store = Sessions(opts.store)
+    if cmd == "verify-sessions":
+        result = store.verify()
+    elif cmd in ("run", "resume"):
         result = run_decode(opts, store)
     elif cmd == "sessions":
         from ctx_watch import watch

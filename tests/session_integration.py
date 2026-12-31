@@ -89,6 +89,8 @@ def test(root):
     split = len(left["ids"])
     assert 19 <= split < N and left["ids"] == control[:split]
     panel(b)
+    assert call("verify-sessions", "--store", b) == dict(
+        verified=True, heads=3, snapshots=1, generations=1, unreferenced=0)
     right = call("resume", "--model", MODEL, "--store", b, "--tokens", str(N - split))
     assert right["ids"] == control[split:] and right["restored"] == left["prompt_tokens"] + split - 1
     call("handoff", "stream", "--local", a, "--store", b)

@@ -4,6 +4,14 @@
 
 A checked item has evidence at the stated boundary. A device fixture does not establish hardware performance.
 
+## Local v1 readiness
+
+See [V1.md](V1.md) for the release scope, commands and outstanding decisions.
+
+- [x] Exercise both installed ABIs and migrate a pre-v1 fixture through a relocated CLI.
+- [x] Refuse to initialize over missing session metadata. Audit each published generation with `ctx verify-sessions`.
+- [x] Check the paired promotion rule on held-out data. The rule does not select a new default.
+
 ## First integration on develop
 
 - [x] Define the engine, checkpoint store and placement policy boundaries in [PRODUCT.md](PRODUCT.md).
