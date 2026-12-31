@@ -49,10 +49,17 @@ class PageFormat(unittest.TestCase):
         so = "build/libcontext-paged.so.1"
         symbols = subprocess.check_output(["nm", "-D", "--defined-only", so], text=True)
         headers = Path("context.h").read_text() + Path("paged.h").read_text()
-        self.assertEqual(set(re.findall(r"\b(cc_\w+)\(", headers)),
-                         {line.split()[-1] for line in symbols.splitlines()})
+        exported = {line.split()[-1] for line in symbols.splitlines()}
+        self.assertEqual(set(re.findall(r"\b(cc_\w+)\(", headers)), exported)
+        v1 = """abi_version bind borrow borrow_exact capture complete create destroy export fetch
+                flush import match prefetch put record_version schedule serve status submit tier
+                capture_regions create_paged fork key_at key_size metrics_read open_catalog
+                paged_abi_version put_many set_async_device set_device submit_exact
+                tier_borrow_exact tier_limits tier_plan tier_plan_prefix tier_prefetch
+                tier_progress tier_set_costs transfer_cancel transfer_complete transfer_submit"""
+        self.assertLessEqual({"cc_" + name for name in v1.split()}, exported)
         dynamic = subprocess.check_output(["readelf", "-d", so], text=True)
-        self.assertIn("[libcontext-paged.so.1]", dynamic)
+        self.assertRegex(dynamic, r"\(SONAME\).*\[libcontext-paged\.so\.1\]")
         self.assertNotIn("(NEEDED)", dynamic)
 
     def test_duplicate_full_key_with_intact_checksum(self):
